@@ -3,10 +3,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
   Plus, Search, Trash2, Eye, Edit2,
-  Filter, Package, Download, ArrowLeft, FilePlus
+  Filter, Package, Download, ArrowLeft, FilePlus, ChevronDown
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { Topbar } from '../../components/layout/Topbar';
+import { useAuth } from '../../contexts/AuthContext';
 import api from '../../lib/api';
 
 const STATUS_COLORS = {
@@ -14,7 +15,14 @@ const STATUS_COLORS = {
   PENDIENTE: { bg: 'var(--badge-info-bg, #e0f2fe)',     color: 'var(--badge-info-color, #0284c7)',    label: 'Pendiente' },
   ACEPTADA:  { bg: 'var(--badge-success-bg, #dcfce7)',  color: 'var(--badge-success-color, #166534)', label: 'Aceptada' },
   RECHAZADA: { bg: 'var(--badge-danger-bg, #fee2e2)',   color: 'var(--badge-danger-color, #991b1b)',  label: 'Rechazada' },
+  FACTURADA: { bg: '#fef3c7', color: '#92400e', label: 'Facturada' },
+  ANULADA:   { bg: '#fecaca', color: '#7f1d1d', label: 'Anulada' },
 };
+
+// Estados que "bloquean" la cotización para usuarios normales
+const ESTADOS_BLOQUEADOS = ['ACEPTADA', 'RECHAZADA', 'FACTURADA', 'ANULADA'];
+// Todos los estados posibles (para admin/gerencia)
+const TODOS_LOS_ESTADOS = ['BORRADOR', 'PENDIENTE', 'ACEPTADA', 'RECHAZADA', 'FACTURADA', 'ANULADA'];
 
 function formatCurrency(val) {
   return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(val || 0);
@@ -28,10 +36,23 @@ function formatDate(d) {
 export function QuotesServiciosPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [viewingQuote, setViewingQuote] = useState(null);
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(null); // id de la cotización con dropdown abierto
+
+  const userRole = user?.rol_slug || user?.role || '';
+  const esPrivilegiado = ['admin', 'gerencia'].includes(userRole);
+  const estadosDisponibles = TODOS_LOS_ESTADOS;
+
+  // Determina si un usuario puede cambiar el estado de una cotización según su estado actual
+  const puedeModificarEstado = (estadoActual) => {
+    if (esPrivilegiado) return true; // admin/gerencia siempre pueden
+    // Usuarios normales NO pueden si la cotización está en un estado bloqueado
+    return !ESTADOS_BLOQUEADOS.includes(estadoActual);
+  };
 
   const { data, isLoading } = useQuery({
     queryKey: ['quotes-servicios', search, statusFilter],
@@ -56,7 +77,13 @@ export function QuotesServiciosPage() {
   const statusMutation = useMutation({
     mutationFn: async ({ qId, status }) => api.patch(`/quotes-servicios/${qId}/status`, { status }),
     onSuccess: () => {
+      toast.success('Estado actualizado');
       queryClient.invalidateQueries({ queryKey: ['quotes-servicios'] });
+      setStatusDropdownOpen(null);
+    },
+    onError: (err) => {
+      toast.error(err.response?.data?.message || 'Error al cambiar estado');
+      setStatusDropdownOpen(null);
     }
   });
 
@@ -136,6 +163,8 @@ export function QuotesServiciosPage() {
               <option value="PENDIENTE">Pendiente</option>
               <option value="ACEPTADA">Aceptada</option>
               <option value="RECHAZADA">Rechazada</option>
+              <option value="FACTURADA">Facturada</option>
+              <option value="ANULADA">Anulada</option>
             </select>
           </div>
         </div>
@@ -180,13 +209,75 @@ export function QuotesServiciosPage() {
                         {q.asunto || '—'}
                       </td>
                       <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatCurrency(q.total)}</td>
-                      <td style={{ textAlign: 'center' }}>
-                        <span style={{
-                          background: st.bg, color: st.color,
-                          padding: '3px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600
-                        }}>
-                          {st.label}
-                        </span>
+                      <td style={{ textAlign: 'center', position: 'relative' }}>
+                        {puedeModificarEstado(q.estado) ? (
+                          <>
+                            <button
+                              onClick={() => setStatusDropdownOpen(statusDropdownOpen === q.id ? null : q.id)}
+                              style={{
+                                background: st.bg, color: st.color,
+                                padding: '3px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600,
+                                border: 'none', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px'
+                              }}
+                            >
+                              {st.label}
+                              <ChevronDown size={12} />
+                            </button>
+                            {statusDropdownOpen === q.id && (
+                              <>
+                                <div
+                                  style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 998 }}
+                                  onClick={() => setStatusDropdownOpen(null)}
+                                />
+                                <div style={{
+                                  position: 'absolute', top: '100%', left: '50%', transform: 'translateX(-50%)',
+                                  zIndex: 999, background: 'var(--bg-card, #1e293b)', border: '1px solid var(--border-color, #334155)',
+                                  borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.3)', padding: '4px 0',
+                                  minWidth: '140px', marginTop: '4px'
+                                }}>
+                                  {estadosDisponibles
+                                    .filter(s => s !== q.estado)
+                                    .map(s => {
+                                      const stOpt = STATUS_COLORS[s] || { label: s, bg: '#e5e7eb', color: '#374151' };
+                                      return (
+                                        <button
+                                          key={s}
+                                          onClick={() => statusMutation.mutate({ qId: q.id, status: s })}
+                                          style={{
+                                            display: 'block', width: '100%', padding: '6px 12px', border: 'none',
+                                            background: 'transparent', cursor: 'pointer', textAlign: 'left',
+                                            fontSize: '0.8rem', color: 'var(--text-primary, #e2e8f0)',
+                                            transition: 'background 0.15s'
+                                          }}
+                                          onMouseEnter={e => e.target.style.background = 'var(--bg-hover, #334155)'}
+                                          onMouseLeave={e => e.target.style.background = 'transparent'}
+                                        >
+                                          <span style={{
+                                            display: 'inline-block', width: '8px', height: '8px', borderRadius: '50%',
+                                            background: stOpt.color, marginRight: '8px'
+                                          }} />
+                                          {stOpt.label}
+                                        </button>
+                                      );
+                                    })}
+                                </div>
+                              </>
+                            )}
+                          </>
+                        ) : (
+                          /* Estado bloqueado para usuarios normales — solo badge sin interacción */
+                          <span
+                            title="Solo Administradores o Gerencia pueden modificar este estado"
+                            style={{
+                              background: st.bg, color: st.color,
+                              padding: '3px 10px', borderRadius: '12px', fontSize: '0.75rem', fontWeight: 600,
+                              display: 'inline-flex', alignItems: 'center', gap: '4px', opacity: 0.85
+                            }}
+                          >
+                            {st.label}
+                            <span style={{ fontSize: '10px' }}>🔒</span>
+                          </span>
+                        )}
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.25rem', justifyContent: 'center' }}>

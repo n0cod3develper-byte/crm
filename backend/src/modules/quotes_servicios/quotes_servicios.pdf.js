@@ -110,7 +110,8 @@ export const generateQuoteServicioPDF = async (quote) => {
       <meta charset="UTF-8">
       <title>Cotización - ${quote.consecutivo}</title>
       <style>
-        body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; padding: 40px; color: #000; font-size: 12px; }
+        * { font-family: Arial, Helvetica, sans-serif !important; box-sizing: border-box; }
+        body { font-family: Arial, Helvetica, sans-serif; padding: 15px 20px; color: #000; font-size: 12px; }
         .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 20px; }
         .logo-text { font-size: 24px; font-weight: bold; color: #a3e635; }
         .header-center { text-align: center; font-size: 11px; line-height: 1.4; color: #000; }
@@ -185,12 +186,12 @@ export const generateQuoteServicioPDF = async (quote) => {
       <table>
         <thead>
           <tr>
-            <th style="width: 30px; text-align: center;">#</th>
-            <th style="width: 140px;">Servicio</th>
+            <th style="width: 25px; text-align: center;">#</th>
+            <th style="width: 120px;">Servicio</th>
             <th>Descripción</th>
-            <th style="width: 60px; text-align: center;">Cantidad</th>
-            <th style="width: 90px; text-align: right;">V. Unitario</th>
-            <th style="width: 100px; text-align: right;">Total</th>
+            <th style="width: 45px; text-align: center;">Cantidad</th>
+            <th style="width: 70px; text-align: right;">V. Unitario</th>
+            <th style="width: 70px; text-align: right;">Total</th>
           </tr>
         </thead>
         <tbody>
@@ -231,7 +232,7 @@ export const generateQuoteServicioPDF = async (quote) => {
   await page.setContent(html, { waitUntil: 'networkidle0' });
   const pdfBuffer = await page.pdf({
     format: 'Letter',
-    margin: { top: '30px', right: '30px', bottom: '30px', left: '30px' },
+    margin: { top: '15px', right: '15px', bottom: '15px', left: '15px' },
     printBackground: true
   });
   await browser.close();

@@ -109,7 +109,8 @@ export class QuotesServiciosRepository {
       `, [
         consecutivo, company_id, contact_id || null, fecha || new Date(), asunto,
         direccion_invitacion, ciudad_envio, catalogo_servicio_id || null,
-        descripcion, estado || 'BORRADOR', subtotal || 0, iva_valor || 0, total || 0, userId, valido_hasta || null, terms_and_conditions || null
+        // COT-F-03: estado siempre 'BORRADOR' al crear — ignorar cualquier valor del body
+        descripcion, 'BORRADOR', subtotal || 0, iva_valor || 0, total || 0, userId, valido_hasta || null, terms_and_conditions || null
       ]);
 
       const quote = resInsert.rows[0];
@@ -136,21 +137,22 @@ export class QuotesServiciosRepository {
     return await withTransaction(async (client) => {
       const { 
         company_id, contact_id, fecha, asunto, direccion_invitacion, 
-        ciudad_envio, catalogo_servicio_id, descripcion, estado, 
+        ciudad_envio, catalogo_servicio_id, descripcion,
         subtotal, iva_valor, total, items, valido_hasta, terms_and_conditions
+        // COT-F-03: "estado" se omite intencionalmente — solo se modifica via updateStatusAtomic (PATCH /:id/status)
       } = data;
 
       const resUpdate = await client.query(`
         UPDATE quotes_servicios SET
           company_id = $1, contact_id = $2, fecha = $3, asunto = $4,
           direccion_invitacion = $5, ciudad_envio = $6, catalogo_servicio_id = $7,
-          descripcion = $8, estado = $9, subtotal = $10, iva_valor = $11, total = $12,
-          valido_hasta = $13, terms_and_conditions = $14
-        WHERE id = $15 RETURNING *
+          descripcion = $8, subtotal = $9, iva_valor = $10, total = $11,
+          valido_hasta = $12, terms_and_conditions = $13
+        WHERE id = $14 RETURNING *
       `, [
         company_id, contact_id || null, fecha, asunto,
         direccion_invitacion, ciudad_envio, catalogo_servicio_id || null,
-        descripcion, estado, subtotal || 0, iva_valor || 0, total || 0,
+        descripcion, subtotal || 0, iva_valor || 0, total || 0,
         valido_hasta || null, terms_and_conditions || null, id
       ]);
 
@@ -182,6 +184,34 @@ export class QuotesServiciosRepository {
       [status, id]
     );
     return res.rows[0];
+  }
+
+  /**
+   * Actualización atómica de estado con verificación de estado actual en una sola query.
+   * Elimina el race condition TOCTOU entre la lectura y la escritura del estado.
+   * @param {string} id - ID de la cotización
+   * @param {string} newStatus - Nuevo estado a establecer
+   * @param {string[]} estadosBloquedos - Lista de estados desde los cuales NO se puede cambiar.
+   *                                      Array vacío = sin restricciones (admin/gerencia).
+   * @returns {object|null} - Cotización actualizada, o null si estaba bloqueada o no existe.
+   */
+  async updateStatusAtomic(id, newStatus, estadosBloqueados = []) {
+    let sql;
+    let params;
+
+    if (estadosBloqueados.length === 0) {
+      // Sin restricción: admin/gerencia pueden cambiar desde cualquier estado
+      sql = `UPDATE quotes_servicios SET estado = $1 WHERE id = $2 RETURNING *`;
+      params = [newStatus, id];
+    } else {
+      // Con restricción: solo actualiza si el estado actual NO está en la lista bloqueada
+      const placeholders = estadosBloqueados.map((_, i) => `$${i + 3}`).join(', ');
+      sql = `UPDATE quotes_servicios SET estado = $1 WHERE id = $2 AND estado NOT IN (${placeholders}) RETURNING *`;
+      params = [newStatus, id, ...estadosBloqueados];
+    }
+
+    const res = await query(sql, params);
+    return res.rows[0] || null;
   }
 
   async delete(id) {
