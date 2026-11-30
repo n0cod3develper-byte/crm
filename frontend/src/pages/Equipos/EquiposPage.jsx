@@ -7,10 +7,10 @@ import { Topbar } from '../../components/layout/Topbar';
 import { Modal } from '../../components/common/Modal';
 import { EquipoForm } from '../../components/Equipos/EquipoForm';
 import { EstadoEquipoBadge } from '../../components/Equipos/EstadoEquipoBadge';
-import { ESTADOS_EQUIPO, TIPOS_EQUIPO, TIPOS_PROPULSION } from '../../constants/equipos';
+import { ESTADOS_EQUIPO, MOTORES_FABRICANTE, TIPOS_EQUIPO, TIPOS_PROPULSION } from '../../constants/equipos';
 import api from '../../lib/api';
 
-const MOTORES = ['all', 'Mazda', 'Toyota', 'Nissan', 'Isuzu', 'N/A', 'Hyster'];
+const MOTORES = ['all', ...MOTORES_FABRICANTE];
 const COMBUSTIBLES = ['all', 'GLP', 'Gasolina', 'Eléctrico', 'Híbrido', 'Diesel', 'Gas', 'Dual'];
 
 export function EquiposPage() {

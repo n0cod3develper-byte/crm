@@ -1,3 +1,17 @@
+// Fabricantes de motor admitidos (valores canónicos en MAYÚSCULAS)
+export const MOTORES_FABRICANTE = [
+  'NISSAN',
+  'TOYOTA',
+  'CAT',
+  'MAZDA',
+  'ISUZU',
+  'CUMMINS',
+  'FORD',
+  'CONTINENTAL',
+  'PERKINS',
+  'N/A',
+];
+
 export const CAPACIDADES_NOMINALES = [
   { valor: '1.5', label: '1.5 Ton' },
   { valor: '2.0', label: '2.0 Ton' },

@@ -188,6 +188,8 @@ const MIGRATION_FILES = [
   '142_fix_vistas_liberada_anulacion.sql',
   // ── Empleados: nuevos campos laborales y personales (27 Nov 2026) ──
   '146_employees_nuevos_campos.sql',
+  // ── Equipos: normalización de fabricantes de motor (30 Nov 2026) ──
+  '147_normalizar_motor_fabricante.sql',
 ];
 
 /**

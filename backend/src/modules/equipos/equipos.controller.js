@@ -9,6 +9,7 @@ import { getUploadsBasePath, asegurarCarpeta } from '../../config/storage.js';
 import {
   TIPOS_EQUIPO,
   CAPACIDADES_NOMINALES,
+  MOTORES_FABRICANTE,
   TIPOS_MASTIL,
   TIPOS_PROPULSION,
   ESTADOS_EQUIPO,
@@ -17,8 +18,9 @@ import {
 
 const repo = new EquiposRepository();
 
-const validateFields = (body) => {
+const validateFields = (body, { motorActual } = {}) => {
   const {
+    motor,
     tipo_equipo,
     capacidad_nominal,
     tipo_mastil,
@@ -55,6 +57,18 @@ const validateFields = (body) => {
   const propulsionValida = TIPOS_PROPULSION.map(p => p.valor);
   if (tipo_propulsion && !propulsionValida.includes(tipo_propulsion)) {
     throw new BadRequestError('Tipo de propulsión no válido');
+  }
+
+  if (motor !== undefined || motorActual === undefined) {
+    // En creación es obligatorio; en actualización solo se omite si la clave no viene en el body.
+    const motorNormalizado = typeof motor === 'string' ? motor.trim() : '';
+    if (!motorNormalizado) {
+      throw new BadRequestError('El fabricante del motor es obligatorio');
+    }
+    if (!MOTORES_FABRICANTE.includes(motor) && motor !== motorActual) {
+      // Se acepta el valor legado ya guardado para no romper equipos existentes (Hyster, etc.).
+      throw new BadRequestError(`Fabricante de motor no válido. Valores permitidos: ${MOTORES_FABRICANTE.join(', ')}`);
+    }
   }
 
   const estadosValidos = ESTADOS_EQUIPO.map(e => e.valor);
@@ -165,7 +179,7 @@ export const equiposController = {
         }
       }
 
-      validateFields(req.body);
+      validateFields(req.body, { motorActual: current.motor });
 
       const userStr = req.user ? `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email : 'Sistema';
 

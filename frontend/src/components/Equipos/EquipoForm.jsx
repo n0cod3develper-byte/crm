@@ -6,6 +6,7 @@ import api from '../../lib/api';
 import { FotoEquipo } from './FotoEquipo';
 import {
   CAPACIDADES_NOMINALES,
+  MOTORES_FABRICANTE,
   TIPOS_MASTIL,
   ALTURAS_MAXIMAS,
   TIPOS_PROPULSION,
@@ -61,7 +62,7 @@ export function EquipoForm({ equipo, defaultCompanyId, onSuccess, onCancel, isQu
     marca: equipo?.marca || '',
     modelo: equipo?.modelo || '',
     serial: equipo?.serial || '',
-    motor: equipo?.motor || 'Mazda',
+    motor: equipo?.motor || 'MAZDA',
     combustible: equipo?.combustible || 'GLP',
     capacidad_carga: equipo?.capacidad_carga || 2.5,
     color: equipo?.color || '',
@@ -137,6 +138,11 @@ export function EquipoForm({ equipo, defaultCompanyId, onSuccess, onCancel, isQu
     if (!form.centro_costo_nombre) {
       toast.error('El centro de costos es obligatorio');
       setOpenSection('general');
+      return;
+    }
+    if (!form.motor) {
+      toast.error('Selecciona el fabricante del motor');
+      setOpenSection('technical');
       return;
     }
 
@@ -607,26 +613,15 @@ export function EquipoForm({ equipo, defaultCompanyId, onSuccess, onCancel, isQu
                 [<option key="" value="">Selecciona altura...</option>,
                   ...ALTURAS_MAXIMAS.map(a => <option key={a.valor} value={a.valor}>{a.label}</option>)]
               )}
-              <div key="motor" style={halfField} className="equipo-field">
-                <label style={label}>Motor Fabricante</label>
-                <input
-                  name="motor"
-                  className="input"
-                  style={inputPremium}
-                  placeholder="Ej: Mazda"
-                  value={form.motor ?? ''}
-                  onChange={handleChange}
-                  list="motores-list"
-                />
-                <datalist id="motores-list">
-                  <option value="Mazda" />
-                  <option value="Toyota" />
-                  <option value="Nissan" />
-                  <option value="Isuzu" />
-                  <option value="N/A" />
-                  <option value="Hyster" />
-                </datalist>
-              </div>
+              {renderSelect('motor', 'Motor Fabricante',
+                [<option key="" value="">Selecciona fabricante...</option>,
+                  ...MOTORES_FABRICANTE.map(m => <option key={m} value={m}>{m}</option>),
+                  ...(form.motor && !MOTORES_FABRICANTE.includes(form.motor)
+                    ? [<option key="__legacy" value={form.motor}>{form.motor} (valor anterior)</option>]
+                    : [])],
+                null,
+                { required: true }
+              )}
               {renderInput('color', 'Color del Chasis', { inputPlaceholder: 'Ej: Amarillo' })}
             </div>
           </div>
