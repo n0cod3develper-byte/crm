@@ -192,6 +192,8 @@ const MIGRATION_FILES = [
   '147_normalizar_motor_fabricante.sql',
   // ── Contactos: estado Activo/Inactivo (30 Nov 2026) ──
   '148_contacts_estado.sql',
+  // ── Mantenimiento: municipio en OT (30 Nov 2026) ──
+  '149_ordenes_trabajo_municipio.sql',
 ];
 
 /**

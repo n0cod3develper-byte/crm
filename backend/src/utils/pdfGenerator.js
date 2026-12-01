@@ -256,6 +256,7 @@ function buildPMTop(ot, logoHtml) {
       <td style="width: 50%; vertical-align: top;">
         <table style="width: 100%; border-collapse: collapse;">
           <tr><td style="text-align: right; width: 120px; padding-right: 10px; color: #555; height: 18px;">CLIENTE</td><td style="text-transform: uppercase;">${ot.empresa_nombre || ''} - ${ot.empresa_nit || ''}</td></tr>
+          <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">MUNICIPIO</td><td style="text-transform: uppercase;">${ot.municipio || ''}</td></tr>
           <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">EQUIPO:</td><td style="text-transform: uppercase;">MONTACARGAS</td></tr>
           <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">MARCA:</td><td style="text-transform: uppercase;">${ot.equipo_marca || ''}</td></tr>
           <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">MODELO:</td><td style="text-transform: uppercase;">${ot.equipo_modelo || ''}</td></tr>
@@ -349,6 +350,7 @@ function buildCMTop(ot, logoHtml) {
       <td style="width: 50%; vertical-align: top;">
         <table style="width: 100%; border-collapse: collapse;">
           <tr><td style="text-align: right; width: 120px; padding-right: 10px; color: #555; height: 18px;">CLIENTE</td><td style="text-transform: uppercase;">${ot.empresa_nombre || ''} - ${ot.empresa_nit || ''}</td></tr>
+          <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">MUNICIPIO</td><td style="text-transform: uppercase;">${ot.municipio || ''}</td></tr>
           <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">EQUIPO:</td><td style="text-transform: uppercase;">MONTACARGAS</td></tr>
           <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">MARCA:</td><td style="text-transform: uppercase;">${ot.equipo_marca || ''}</td></tr>
           <tr><td style="text-align: right; padding-right: 10px; color: #555; height: 18px;">MODELO:</td><td style="text-transform: uppercase;">${ot.equipo_modelo || ''}</td></tr>

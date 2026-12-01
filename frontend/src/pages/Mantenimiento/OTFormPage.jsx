@@ -35,6 +35,7 @@ export function OTFormPage() {
     responsable: '',
     contacto_empresa: '',
     telefono_contacto: '',
+    municipio: '',
     detalle_servicio: '',
     observaciones: '',
     es_servicio_continuo: false,
@@ -93,7 +94,7 @@ export function OTFormPage() {
         .then(res => {
           setSelectedQuoteDetails(res.data.data);
         })
-        .catch(err => {
+        .catch(() => {
           toast.error("Error al cargar detalles de la cotización");
           setSelectedQuoteDetails(null);
         });
@@ -133,6 +134,7 @@ export function OTFormPage() {
         horometro_final: otData.horometro_final || '',
         contacto_empresa: otData.contacto_empresa || '',
         telefono_contacto: otData.telefono_contacto || '',
+        municipio: otData.municipio || '',
         responsable: otData.responsable || '',
         detalle_servicio: otData.detalle_servicio || '',
         observaciones: otData.observaciones || '',
@@ -634,6 +636,19 @@ export function OTFormPage() {
                 disabled={isEditing || isLiqOrClosed}
                 name="empresa_id"
                 noOptionsMessage="No se encontraron empresas con ese nombre o NIT"
+              />
+            </div>
+
+            {/* Municipio */}
+            <div className="input-group">
+              <label className="input-label">Municipio</label>
+              <input
+                className="input"
+                name="municipio"
+                value={form.municipio}
+                onChange={handleChange}
+                placeholder="Ej: Bogotá D.C."
+                disabled={isLiqOrClosed}
               />
             </div>
 

@@ -285,7 +285,7 @@ export class MantenimientoRepository {
    * dentro de la misma transacción.
    */
   async createOT(data, userId) {
-    const { tipo_mantenimiento, empresa_id, equipo_id, componente_id, responsable, contacto_empresa, telefono_contacto, detalle_servicio, pm_frecuencia_id } = data;
+    const { tipo_mantenimiento, empresa_id, equipo_id, componente_id, responsable, contacto_empresa, telefono_contacto, detalle_servicio, pm_frecuencia_id, municipio } = data;
     const horometro_inicial = data.horometro_inicial === '' ? null : data.horometro_inicial;
 
     
@@ -307,8 +307,8 @@ export class MantenimientoRepository {
 
         const sqlInsert = `
             INSERT INTO ordenes_trabajo 
-            (consecutivo, tipo_mantenimiento, empresa_id, equipo_id, componente_id, horometro_inicial, responsable, contacto_empresa, telefono_contacto, detalle_servicio, created_by, pm_frecuencia_id, horometro_frecuencia, es_servicio_continuo)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            (consecutivo, tipo_mantenimiento, empresa_id, equipo_id, componente_id, horometro_inicial, responsable, contacto_empresa, telefono_contacto, detalle_servicio, created_by, pm_frecuencia_id, horometro_frecuencia, es_servicio_continuo, municipio)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             RETURNING *
         `;
         const res = await client.query(sqlInsert, [
@@ -326,7 +326,8 @@ export class MantenimientoRepository {
           userId ?? null,
           (tipo_mantenimiento === 'PREVENTIVO' && pm_frecuencia_id) ? pm_frecuencia_id : null,
           horometro_frecuencia ?? null,
-          data.es_servicio_continuo === true
+          data.es_servicio_continuo === true,
+          municipio || null
         ]);
         const ot = res.rows[0];
 
@@ -385,7 +386,7 @@ export class MantenimientoRepository {
     const fields = [];
     const values = [];
     let i = 1;
-    const allowed = ['tipo_mantenimiento', 'componente_id', 'horometro_inicial', 'horometro_final', 'responsable', 'contacto_empresa', 'telefono_contacto', 'detalle_servicio', 'observaciones', 'estado'];
+    const allowed = ['tipo_mantenimiento', 'componente_id', 'horometro_inicial', 'horometro_final', 'responsable', 'contacto_empresa', 'telefono_contacto', 'detalle_servicio', 'observaciones', 'estado', 'municipio'];
     
     for (const key of allowed) {
       if (key in data && data[key] !== undefined) {

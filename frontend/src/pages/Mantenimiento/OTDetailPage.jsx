@@ -146,7 +146,6 @@ export function OTDetailPage() {
 
   const est = getEstadoStyle(ot.estado);
   const tecnicos = ot.tecnicos_asignados || [];
-  const repuestos = ot.repuestos_insumos || [];
   const actividadesPM = ot.pm_actividades || [];
   const actividadesCorrectivas = ot.actividades_correctivas || [];
   const itemsAdicionales = ot.mano_obra_adicional || [];
@@ -221,6 +220,7 @@ export function OTDetailPage() {
           <div className="fields-grid-3cols" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
             <Field label="Empresa" icon={<Building2 size={14} />} value={ot.empresa_nombre} />
             <Field label="NIT" value={ot.empresa_nit || '—'} />
+            <Field label="Municipio" value={ot.municipio || '—'} />
             <Field label="Responsable" value={ot.responsable || '—'} />
             <Field label="Equipo" icon={<Truck size={14} />} value={`${ot.equipo_marca} ${ot.equipo_modelo}`} />
             <Field label="Serial" value={ot.equipo_serial} />
@@ -541,7 +541,7 @@ export function OTDetailPage() {
               <Clock size={18} color="var(--clr-primary-500)" /> Historial de la Cadena de Servicio Continuo
             </h2>
             <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: '1.5rem', paddingLeft: '1.5rem', borderLeft: '2px solid var(--border-color)', marginLeft: '0.75rem' }}>
-              {cadenaHistorial.map((item, idx) => {
+              {cadenaHistorial.map((item) => {
                 const isCurrent = item.id === id;
                 const statusStyle = getEstadoStyle(item.estado);
                 return (
