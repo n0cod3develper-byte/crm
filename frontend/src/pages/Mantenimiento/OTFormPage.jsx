@@ -219,7 +219,8 @@ export function OTFormPage() {
     },
     enabled: !!form.empresa_id,
   });
-  const contactos = contactosData || [];
+  // Solo contactos activos (los inactivos no deben ofrecerse en la OT)
+  const contactos = (contactosData || []).filter(c => (c.estado || 'Activo') === 'Activo');
 
   // ─── Técnicos disponibles ──────────────────────────────
   const { data: tecnicosDisponibles } = useQuery({

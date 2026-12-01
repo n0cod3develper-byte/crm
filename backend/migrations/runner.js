@@ -190,6 +190,8 @@ const MIGRATION_FILES = [
   '146_employees_nuevos_campos.sql',
   // ── Equipos: normalización de fabricantes de motor (30 Nov 2026) ──
   '147_normalizar_motor_fabricante.sql',
+  // ── Contactos: estado Activo/Inactivo (30 Nov 2026) ──
+  '148_contacts_estado.sql',
 ];
 
 /**

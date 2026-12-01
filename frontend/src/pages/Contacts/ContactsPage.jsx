@@ -165,6 +165,12 @@ export function ContactsPage() {
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', alignItems: 'flex-end' }}>
+                    <span
+                      className={`badge ${contact.estado === 'Inactivo' ? 'badge--danger' : 'badge--success'}`}
+                      style={{ fontSize: '10px' }}
+                    >
+                      {contact.estado || 'Activo'}
+                    </span>
                     {contact.is_primary && (
                       <span className="badge badge--primary" style={{ fontSize: '10px' }}>Principal</span>
                     )}

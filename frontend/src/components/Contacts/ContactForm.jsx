@@ -19,6 +19,7 @@ const contactSchema = z.object({
   proveedor_id: z.string().optional(),
   notes: z.string().optional(),
   is_primary: z.boolean().default(false),
+  estado: z.enum(['Activo', 'Inactivo']).default('Activo'),
 });
 
 export function ContactForm({ contact, defaultCompanyId, defaultProveedorId, fixedCompany = false, fixedProveedor = false, onSuccess, onCancel }) {
@@ -37,11 +38,13 @@ export function ContactForm({ contact, defaultCompanyId, defaultProveedorId, fix
     defaultValues: contact
       ? {
           ...contact,
+          estado: contact.estado || 'Activo',
           company_id: contact.company_id?.toString() || '',
           proveedor_id: contact.proveedor_id?.toString() || '',
         }
       : {
           is_primary: false,
+          estado: 'Activo',
           company_id: defaultCompanyId?.toString() || '',
           proveedor_id: defaultProveedorId?.toString() || '',
         },
@@ -245,6 +248,14 @@ export function ContactForm({ contact, defaultCompanyId, defaultProveedorId, fix
           )}
         </div>
       )}
+
+      <div className="input-group">
+        <label className="input-label">Estado</label>
+        <select {...register('estado')} className="input">
+          <option value="Activo">Activo</option>
+          <option value="Inactivo">Inactivo</option>
+        </select>
+      </div>
 
       <div className="input-group">
         <label className="input-label">Notas</label>

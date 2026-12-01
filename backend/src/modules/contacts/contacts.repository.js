@@ -1,4 +1,5 @@
 import { query } from '../../config/database.js';
+import { ESTADO_CONTACTO_DEFAULT } from './contacts.constants.js';
 
 export class ContactsRepository {
   async findAll({ companyId, proveedorId, search, limit = 50, cursor }) {
@@ -76,16 +77,16 @@ export class ContactsRepository {
   }
 
   async create(data, userId) {
-    const { company_id, proveedor_id, first_name, last_name, email, phone, whatsapp, position, is_primary, assigned_to, tags, notes } = data;
+    const { company_id, proveedor_id, first_name, last_name, email, phone, whatsapp, position, is_primary, assigned_to, tags, notes, estado } = data;
     
     const result = await query(
       `INSERT INTO contacts
-         (company_id, proveedor_id, first_name, last_name, email, phone, whatsapp, position, is_primary, assigned_to, tags, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         (company_id, proveedor_id, first_name, last_name, email, phone, whatsapp, position, is_primary, assigned_to, tags, notes, estado)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING *`,
       [company_id || null, proveedor_id || null, first_name, last_name || null, email || null, phone || null, whatsapp || null,
        position || null, is_primary || false, assigned_to || userId,
-       tags || [], notes || null]
+       tags || [], notes || null, estado || ESTADO_CONTACTO_DEFAULT]
     );
     return result.rows[0];
   }
@@ -95,7 +96,7 @@ export class ContactsRepository {
     const values = [];
     let i = 1;
 
-    const allowed = ['company_id', 'proveedor_id', 'first_name', 'last_name', 'email', 'phone', 'whatsapp', 'position', 'is_primary', 'assigned_to', 'tags', 'notes'];
+    const allowed = ['company_id', 'proveedor_id', 'first_name', 'last_name', 'email', 'phone', 'whatsapp', 'position', 'is_primary', 'assigned_to', 'tags', 'notes', 'estado'];
     for (const key of allowed) {
       if (key in data) {
         fields.push(`${key} = $${i++}`);
