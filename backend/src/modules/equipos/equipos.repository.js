@@ -1,5 +1,92 @@
 import { query, withTransaction } from '../../config/database.js';
 
+/**
+ * Resuelve el centro de costos de una empresa por nombre (case-insensitive).
+ * Si no existe, lo crea. Debe ejecutarse dentro de una transacción.
+ */
+export async function resolveCentroCosto(client, empresaId, nombre) {
+  if (!nombre) return null;
+  if (!empresaId) {
+    throw new Error('No se puede resolver el centro de costos sin empresa_id');
+  }
+
+  const ccRes = await client.query(
+    'SELECT id FROM centros_costos WHERE empresa_id = $1 AND nombre ILIKE $2',
+    [empresaId, nombre]
+  );
+  if (ccRes.rows.length > 0) {
+    return ccRes.rows[0].id;
+  }
+
+  const insertCc = await client.query(
+    'INSERT INTO centros_costos (empresa_id, nombre) VALUES ($1, $2) RETURNING id',
+    [empresaId, nombre]
+  );
+  return insertCc.rows[0].id;
+}
+
+/**
+ * Inserta un equipo (y sus repuestos compatibles) usando un client ya abierto.
+ * Debe ejecutarse dentro de una transacción.
+ */
+export async function insertEquipo(client, data, centroCostoId = null) {
+  const {
+    marca, modelo, serial, motor, combustible, capacidad_carga, color, empresa_id,
+    serie, tipo_equipo, capacidad_nominal, tipo_mastil, altura_maxima, tipo_propulsion,
+    horometro_actual, odometro, ubicacion_fisica, ciudad_ubicacion, estado, motivo_estado,
+    actualizado_por, bonificacion_hora, repuestos_compatibles
+  } = data;
+
+  const horometro = parseFloat(horometro_actual) || 0;
+  const fecha_horometro = horoVal(horometro) > 0 ? new Date().toISOString().split('T')[0] : null;
+
+  const odo = parseFloat(odometro) || 0;
+  const fecha_odometro = odo > 0 ? new Date().toISOString().split('T')[0] : null;
+
+  const queryStr = `
+    INSERT INTO equipos (
+      marca, modelo, serial, motor, combustible, capacidad_carga, color, empresa_id,
+      serie, tipo_equipo, capacidad_nominal, tipo_mastil, altura_maxima, tipo_propulsion,
+      horometro_actual, odometro, fecha_horometro, fecha_odometro, ubicacion_fisica,
+      ciudad_ubicacion, estado, motivo_estado, fecha_cambio_estado, actualizado_por,
+      soat_vigente, soat_vencimiento, bonificacion_hora, centro_costo_id
+    )
+    VALUES (
+      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28
+    )
+    RETURNING *
+  `;
+
+  const values = [
+    marca, modelo, serial, motor, combustible, parseFloat(capacidad_carga) || null, color, empresa_id,
+    serie, tipo_equipo, capacidad_nominal || null, tipo_mastil || null, parseFloat(altura_maxima) || null, tipo_propulsion || null,
+    horometro, odo, fecha_horometro, fecha_odometro, ubicacion_fisica, ciudad_ubicacion,
+    estado || 'OPERATIVO', motivo_estado || null, estado ? new Date().toISOString().split('T')[0] : null,
+    actualizado_por || null, data.soat_vigente ?? false, data.soat_vencimiento || null,
+    parseFloat(bonificacion_hora) || 0, centroCostoId || null,
+  ];
+
+  const result = await client.query(queryStr, values);
+  const equipo = result.rows[0];
+
+  if (repuestos_compatibles) {
+    await client.query(`
+      INSERT INTO equipos_repuestos_compatibles (
+        equipo_id, aceite_motor, filtro_glp, filtro_aire, lubricante_cadena, grasa,
+        filtro_combustible, filtro_motor, filtro_bomba_gasolina
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `, [
+      equipo.id,
+      repuestos_compatibles.aceite_motor || null, repuestos_compatibles.filtro_glp || null,
+      repuestos_compatibles.filtro_aire || null, repuestos_compatibles.lubricante_cadena || null,
+      repuestos_compatibles.grasa || null, repuestos_compatibles.filtro_combustible || null,
+      repuestos_compatibles.filtro_motor || null, repuestos_compatibles.filtro_bomba_gasolina || null
+    ]);
+  }
+
+  return equipo;
+}
+
 export class EquiposRepository {
   async findAll({
     empresa_id,
@@ -212,78 +299,8 @@ export class EquiposRepository {
 
   async create(data) {
     return await withTransaction(async (client) => {
-      let centro_costo_id = null;
-      if (data.centro_costo_nombre) {
-        const ccRes = await client.query(
-          'SELECT id FROM centros_costos WHERE empresa_id = $1 AND nombre ILIKE $2',
-          [data.empresa_id, data.centro_costo_nombre]
-        );
-        if (ccRes.rows.length > 0) {
-          centro_costo_id = ccRes.rows[0].id;
-        } else {
-          const insertCc = await client.query(
-            'INSERT INTO centros_costos (empresa_id, nombre) VALUES ($1, $2) RETURNING id',
-            [data.empresa_id, data.centro_costo_nombre]
-          );
-          centro_costo_id = insertCc.rows[0].id;
-        }
-      }
-
-      const {
-        marca, modelo, serial, motor, combustible, capacidad_carga, color, empresa_id,
-        serie, tipo_equipo, capacidad_nominal, tipo_mastil, altura_maxima, tipo_propulsion,
-        horometro_actual, odometro, ubicacion_fisica, ciudad_ubicacion, estado, motivo_estado,
-        actualizado_por, bonificacion_hora, repuestos_compatibles
-      } = data;
-
-      const horometro = parseFloat(horometro_actual) || 0;
-      const fecha_horometro = horoVal(horometro) > 0 ? new Date().toISOString().split('T')[0] : null;
-
-      const odo = parseFloat(odometro) || 0;
-      const fecha_odometro = odo > 0 ? new Date().toISOString().split('T')[0] : null;
-
-      const queryStr = `
-        INSERT INTO equipos (
-          marca, modelo, serial, motor, combustible, capacidad_carga, color, empresa_id,
-          serie, tipo_equipo, capacidad_nominal, tipo_mastil, altura_maxima, tipo_propulsion,
-          horometro_actual, odometro, fecha_horometro, fecha_odometro, ubicacion_fisica,
-          ciudad_ubicacion, estado, motivo_estado, fecha_cambio_estado, actualizado_por,
-          soat_vigente, soat_vencimiento, bonificacion_hora, centro_costo_id
-        )
-        VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28
-        )
-        RETURNING *
-      `;
-
-      const values = [
-        marca, modelo, serial, motor, combustible, parseFloat(capacidad_carga) || null, color, empresa_id,
-        serie, tipo_equipo, capacidad_nominal || null, tipo_mastil || null, parseFloat(altura_maxima) || null, tipo_propulsion || null,
-        horometro, odo, fecha_horometro, fecha_odometro, ubicacion_fisica, ciudad_ubicacion,
-        estado || 'OPERATIVO', motivo_estado || null, estado ? new Date().toISOString().split('T')[0] : null,
-        actualizado_por || null, data.soat_vigente ?? false, data.soat_vencimiento || null,
-        parseFloat(bonificacion_hora) || 0, centro_costo_id || null,
-      ];
-
-      const result = await client.query(queryStr, values);
-      const equipo = result.rows[0];
-
-      if (repuestos_compatibles) {
-        await client.query(`
-          INSERT INTO equipos_repuestos_compatibles (
-            equipo_id, aceite_motor, filtro_glp, filtro_aire, lubricante_cadena, grasa,
-            filtro_combustible, filtro_motor, filtro_bomba_gasolina
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-        `, [
-          equipo.id,
-          repuestos_compatibles.aceite_motor || null, repuestos_compatibles.filtro_glp || null,
-          repuestos_compatibles.filtro_aire || null, repuestos_compatibles.lubricante_cadena || null,
-          repuestos_compatibles.grasa || null, repuestos_compatibles.filtro_combustible || null,
-          repuestos_compatibles.filtro_motor || null, repuestos_compatibles.filtro_bomba_gasolina || null
-        ]);
-      }
-
-      return equipo;
+      const centroCostoId = await resolveCentroCosto(client, data.empresa_id, data.centro_costo_nombre);
+      return await insertEquipo(client, data, centroCostoId);
     });
   }
 

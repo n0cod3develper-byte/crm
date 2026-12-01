@@ -1,12 +1,13 @@
 import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Plus, Search, Truck, Trash2, Edit, Building2, AlertTriangle, X, Eye, FileText, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Plus, Search, Truck, Trash2, Edit, Building2, AlertTriangle, X, Eye, FileText, ChevronLeft, ChevronRight, Upload } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { Topbar } from '../../components/layout/Topbar';
 import { Modal } from '../../components/common/Modal';
 import { EquipoForm } from '../../components/Equipos/EquipoForm';
 import { EstadoEquipoBadge } from '../../components/Equipos/EstadoEquipoBadge';
+import { EquipoImportModal } from '../../components/Equipos/EquipoImportModal';
 import { ESTADOS_EQUIPO, MOTORES_FABRICANTE, TIPOS_EQUIPO, TIPOS_PROPULSION } from '../../constants/equipos';
 import api from '../../lib/api';
 
@@ -41,6 +42,7 @@ export function EquiposPage() {
 
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [editingEquipo, setEditingEquipo] = React.useState(null);
+  const [isImportOpen, setIsImportOpen] = React.useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: [
@@ -116,7 +118,7 @@ export function EquiposPage() {
       toast.dismiss('load-eq');
       setEditingEquipo(res.data);
       setIsModalOpen(true);
-    } catch (err) {
+    } catch {
       toast.dismiss('load-eq');
       toast.error('Error al cargar los detalles del equipo');
     }
@@ -148,9 +150,14 @@ export function EquiposPage() {
         title="Equipos & Maquinaria" 
         subtitle={data?.pagination?.total !== undefined ? `Gestiona la flota de tus clientes (${data.pagination.total} registrados)` : `Gestiona la flota de tus clientes (${equipos.length} registrados)`} 
         rightContent={
-          <button className="btn btn--primary" onClick={handleCreate}>
-            <Plus size={16} /> Nuevo Equipo
-          </button>
+          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center' }}>
+            <button className="btn btn--secondary" onClick={() => setIsImportOpen(true)}>
+              <Upload size={16} /> Importar Excel
+            </button>
+            <button className="btn btn--primary" onClick={handleCreate}>
+              <Plus size={16} /> Nuevo Equipo
+            </button>
+          </div>
         } 
       />
 
@@ -609,6 +616,15 @@ export function EquiposPage() {
           />
         </Modal>
       )}
+
+      <EquipoImportModal
+        isOpen={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
+        onSuccess={() => {
+          qc.invalidateQueries({ queryKey: ['equipos'] });
+          setPage(1);
+        }}
+      />
     </div>
   );
 }

@@ -12,6 +12,23 @@ export const MOTORES_FABRICANTE = [
   'N/A',
 ];
 
+// Capacidades de carga admitidas por el CHECK de la tabla equipos (1.0 a 7.0, pasos de 0.5)
+export const CAPACIDADES_CARGA = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0].map(n => ({
+  valor: n,
+  label: `${n.toFixed(1)} Ton`,
+}));
+
+// Combustibles admitidos por el CHECK de la tabla equipos
+export const TIPOS_COMBUSTIBLE = [
+  { valor: 'GLP',      label: 'GLP'       },
+  { valor: 'Gasolina', label: 'Gasolina'  },
+  { valor: 'Eléctrico', label: 'Eléctrico' },
+  { valor: 'Híbrido',  label: 'Híbrido'   },
+  { valor: 'Diesel',   label: 'Diesel'    },
+  { valor: 'Gas',      label: 'Gas'       },
+  { valor: 'Dual',     label: 'Dual'      },
+];
+
 export const CAPACIDADES_NOMINALES = [
   { valor: '1.5', label: '1.5 Ton' },
   { valor: '2.0', label: '2.0 Ton' },

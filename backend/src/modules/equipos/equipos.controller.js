@@ -6,79 +6,17 @@ import sharp from 'sharp';
 import fs from 'fs';
 import path from 'path';
 import { getUploadsBasePath, asegurarCarpeta } from '../../config/storage.js';
-import {
-  TIPOS_EQUIPO,
-  CAPACIDADES_NOMINALES,
-  MOTORES_FABRICANTE,
-  TIPOS_MASTIL,
-  TIPOS_PROPULSION,
-  ESTADOS_EQUIPO,
-  ESTADOS_REQUIEREN_MOTIVO,
-} from '../../constants/equipos.js';
+import { ESTADOS_REQUIEREN_MOTIVO } from '../../constants/equipos.js';
+import { validarCamposEquipo } from './equipos.validation.js';
+import { equiposImportService } from './equipos.import.service.js';
 
 const repo = new EquiposRepository();
 
+// Wrapper que preserva el contrato anterior: lanza el primer error como BadRequestError.
 const validateFields = (body, { motorActual } = {}) => {
-  const {
-    motor,
-    tipo_equipo,
-    capacidad_nominal,
-    tipo_mastil,
-    altura_maxima,
-    tipo_propulsion,
-    estado,
-    motivo_estado
-  } = body;
-
-  const tiposValidos = TIPOS_EQUIPO.map(t => t.valor);
-  if (tipo_equipo && !tiposValidos.includes(tipo_equipo)) {
-    throw new BadRequestError('Tipo de equipo no válido');
-  }
-
-  if (capacidad_nominal) {
-    const validCaps = CAPACIDADES_NOMINALES.map(c => c.valor);
-    if (!validCaps.includes(capacidad_nominal)) {
-      throw new BadRequestError('Capacidad nominal no válida. Valores aceptados: 1.5 a 7.0 Ton o ELEVADOR ELÉCTRICO');
-    }
-  }
-
-  const mastilesValidos = TIPOS_MASTIL.map(m => m.valor);
-  if (tipo_mastil && !mastilesValidos.includes(tipo_mastil)) {
-    throw new BadRequestError('Tipo de mástil no válido');
-  }
-
-  if (altura_maxima) {
-    const alt = parseFloat(altura_maxima);
-    if (alt < 1.0 || alt > 10.0 || isNaN(alt)) {
-      throw new BadRequestError('La altura máxima debe estar entre 1.0 y 10.0 metros');
-    }
-  }
-
-  const propulsionValida = TIPOS_PROPULSION.map(p => p.valor);
-  if (tipo_propulsion && !propulsionValida.includes(tipo_propulsion)) {
-    throw new BadRequestError('Tipo de propulsión no válido');
-  }
-
-  if (motor !== undefined || motorActual === undefined) {
-    // En creación es obligatorio; en actualización solo se omite si la clave no viene en el body.
-    const motorNormalizado = typeof motor === 'string' ? motor.trim() : '';
-    if (!motorNormalizado) {
-      throw new BadRequestError('El fabricante del motor es obligatorio');
-    }
-    if (!MOTORES_FABRICANTE.includes(motor) && motor !== motorActual) {
-      // Se acepta el valor legado ya guardado para no romper equipos existentes (Hyster, etc.).
-      throw new BadRequestError(`Fabricante de motor no válido. Valores permitidos: ${MOTORES_FABRICANTE.join(', ')}`);
-    }
-  }
-
-  const estadosValidos = ESTADOS_EQUIPO.map(e => e.valor);
-  if (estado) {
-    if (!estadosValidos.includes(estado)) {
-      throw new BadRequestError('Estado de equipo no válido');
-    }
-    if (ESTADOS_REQUIEREN_MOTIVO.includes(estado) && (!motivo_estado || !motivo_estado.trim())) {
-      throw new BadRequestError(`El motivo es obligatorio para el estado ${estado}`);
-    }
+  const errores = validarCamposEquipo(body, { motorActual });
+  if (errores.length > 0) {
+    throw new BadRequestError(errores[0]);
   }
 };
 
@@ -478,6 +416,44 @@ export const equiposController = {
         message: `Se liberaron ${liberados.length} equipo(s) atascados en estado ALQUILADO.`,
         data: liberados
       });
+    } catch (err) { next(err); }
+  },
+
+  // ─── Importación masiva desde Excel ────────────────────
+  async descargarPlantilla(req, res, next) {
+    try {
+      const buffer = await equiposImportService.generarPlantilla();
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="plantilla_equipos.xlsx"');
+      res.setHeader('Content-Length', buffer.length);
+      res.send(buffer);
+    } catch (err) { next(err); }
+  },
+
+  async validarImportacion(req, res, next) {
+    try {
+      if (!req.file) throw new BadRequestError('Debe enviar un archivo Excel (.xlsx)');
+      const data = await equiposImportService.validarArchivo(req.file.buffer);
+      res.json({ success: true, data });
+    } catch (err) { next(err); }
+  },
+
+  async confirmarImportacion(req, res, next) {
+    try {
+      if (!req.file) throw new BadRequestError('Debe enviar un archivo Excel (.xlsx)');
+
+      const userStr = req.user
+        ? `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email
+        : 'Sistema';
+
+      const data = await equiposImportService.confirmarArchivo(req.file.buffer, {
+        userId: req.user?.id,
+        userName: userStr,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
+
+      res.status(201).json({ success: true, data });
     } catch (err) { next(err); }
   },
 
