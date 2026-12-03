@@ -13,20 +13,24 @@ import {
   FileText,
   AlertTriangle,
   Send,
-  Trash2,
+  Ban,
   Edit
 } from 'lucide-react';
 import { facturacionApi } from '../../services/facturacionApi';
 import { Layout } from '../../components/Layout';
 import { formatCurrency, formatDateLocal } from '../../utils/formatters';
 import { toast } from 'react-hot-toast';
+import { usePermissions } from '../../contexts/PermissionsContext';
 
 export const FacturaDetailPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { esAdmin } = usePermissions();
   
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [isAnularModalOpen, setIsAnularModalOpen] = useState(false);
+  const [motivoAnulacion, setMotivoAnulacion] = useState('');
   const [numFactura, setNumFactura] = useState('');
   const [fechaFactura, setFechaFactura] = useState(new Date().toISOString().split('T')[0]);
   const [descripcionFactura, setDescripcionFactura] = useState('');
@@ -54,6 +58,9 @@ export const FacturaDetailPage = () => {
     onSuccess: () => {
       toast.success('Factura anulada correctamente');
       queryClient.invalidateQueries(['factura', id]);
+      queryClient.invalidateQueries(['facturas']);
+      setIsAnularModalOpen(false);
+      setMotivoAnulacion('');
       navigate('/facturacion/facturas');
     },
     onError: (err) => {
@@ -62,10 +69,11 @@ export const FacturaDetailPage = () => {
   });
 
   const handleAnular = () => {
-    const motivo = window.prompt('Indique el motivo de la anulación:');
-    if (motivo) {
-      anularMutation.mutate(motivo);
+    if (!motivoAnulacion.trim()) {
+      toast.error('Debe ingresar un motivo de anulación');
+      return;
     }
+    anularMutation.mutate(motivoAnulacion.trim());
   };
 
   const handleDownloadPDF = async () => {
@@ -95,6 +103,9 @@ export const FacturaDetailPage = () => {
   const fact = factura.data;
   const isPrefactura = fact.estado === 'PREFACTURA';
   const isFacturada = fact.estado === 'FACTURADA';
+  const isAnulada = fact.estado === 'ANULADA';
+  // Admin puede anular si está en PREFACTURA o FACTURADA (no si ya está ANULADA)
+  const puedeAnular = esAdmin() && !isAnulada;
   
   const titleNumbers = fact.numero_factura || (fact.ots?.length > 0 
     ? fact.ots.map(ot => ot.ot_consecutivo).join(', ') 
@@ -163,14 +174,20 @@ export const FacturaDetailPage = () => {
                 <Edit size={18} /> Editar Remisiones
               </button>
             )}
-            {isPrefactura && (
+            {/* Botón Anular: solo para administradores, solo si no está ya ANULADA */}
+            {puedeAnular && (
               <button 
-                onClick={handleAnular}
-                className="btn-danger p-2.5" 
-                title="Anular"
+                onClick={() => setIsAnularModalOpen(true)}
+                className="btn-danger flex items-center gap-2 px-5 py-2.5"
+                title="Anular Factura"
               >
-                <Trash2 size={18} />
+                <Ban size={18} /> Anular
               </button>
+            )}
+            {isAnulada && (
+              <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-500/10 text-red-500 font-bold text-sm border border-red-500/20">
+                <Ban size={16} /> ANULADA
+              </span>
             )}
           </div>
         </div>
@@ -182,12 +199,20 @@ export const FacturaDetailPage = () => {
             
             {/* Summary Card */}
             <div className="card-premium relative overflow-hidden" style={{ padding: '2.5rem' }}>
-              <div className={`absolute top-0 right-0 px-8 py-2 rounded-bl-3xl font-bold text-xs uppercase tracking-widest ${isFacturada ? 'bg-green-500 text-white' : 'bg-orange-500 text-white'}`}>
+              <div className={`absolute top-0 right-0 px-8 py-2 rounded-bl-3xl font-bold text-xs uppercase tracking-widest ${
+                isAnulada ? 'bg-red-600 text-white' :
+                isFacturada ? 'bg-green-500 text-white' : 
+                'bg-orange-500 text-white'
+              }`}>
                 {fact.estado}
               </div>
               
               <div className="flex items-start gap-6">
-                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center ${isFacturada ? 'bg-green-500/10 text-green-500' : 'bg-orange-500/10 text-orange-500'}`}>
+                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center ${
+                  isAnulada ? 'bg-red-500/10 text-red-500' :
+                  isFacturada ? 'bg-green-500/10 text-green-500' : 
+                  'bg-orange-500/10 text-orange-500'
+                }`}>
                   <Receipt size={32} />
                 </div>
                 <div>
@@ -512,6 +537,83 @@ export const FacturaDetailPage = () => {
             </div>
           </div>
 
+      )}
+
+      {/* ─── Modal: Anular Factura (Solo Admin) ─────────────────────────── */}
+      {isAnularModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          onClick={(e) => { if (e.target === e.currentTarget && !anularMutation.isLoading) setIsAnularModalOpen(false); }}
+        >
+          <div
+            className="card-premium w-full"
+            style={{ maxWidth: '520px', padding: 0, overflow: 'hidden', boxShadow: '0 25px 50px rgba(0,0,0,0.5)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex justify-between items-center border-b border-color" style={{ padding: '1.75rem 2.5rem', background: 'rgba(239,68,68,0.06)' }}>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-red-500/10 flex items-center justify-center">
+                  <Ban size={24} className="text-red-500" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-black text-foreground">Anular Factura</h3>
+                  <p className="text-sm text-muted font-medium">{fact.numero_factura || fact.consecutivo_interno} — {fact.empresa_nombre}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => { if (!anularMutation.isLoading) { setIsAnularModalOpen(false); setMotivoAnulacion(''); } }}
+                className="w-10 h-10 rounded-xl flex items-center justify-center hover:bg-subtle transition-colors text-muted hover:text-foreground"
+              >
+                <XCircle size={20} />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="space-y-5" style={{ padding: '2rem 2.5rem' }}>
+              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-400">
+                <strong>⚠ Atención:</strong> Al anular esta factura, las órdenes de trabajo y remisiones asociadas quedarán disponibles para ser facturadas nuevamente. La factura seguirá visible en el historial con estado <strong>ANULADA</strong>.
+              </div>
+              <div>
+                <label className="text-sm font-bold uppercase text-muted mb-2 block tracking-widest">
+                  Motivo de anulación <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  className="input-premium w-full py-3 px-4 text-sm resize-none"
+                  rows="3"
+                  placeholder="Describa el motivo de la anulación..."
+                  value={motivoAnulacion}
+                  onChange={(e) => setMotivoAnulacion(e.target.value)}
+                  autoFocus
+                  disabled={anularMutation.isLoading}
+                />
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="flex gap-4 border-t border-color" style={{ padding: '1.5rem 2.5rem', background: 'rgba(255,255,255,0.02)' }}>
+              <button
+                className="btn-secondary flex-1 py-3 rounded-2xl font-bold"
+                onClick={() => { if (!anularMutation.isLoading) { setIsAnularModalOpen(false); setMotivoAnulacion(''); } }}
+                disabled={anularMutation.isLoading}
+              >
+                Cancelar
+              </button>
+              <button
+                className="flex-[2] py-3 rounded-2xl font-bold flex items-center justify-center gap-2 transition-all"
+                style={{ background: '#dc2626', color: 'white', opacity: anularMutation.isLoading ? 0.7 : 1 }}
+                onClick={handleAnular}
+                disabled={anularMutation.isLoading || !motivoAnulacion.trim()}
+              >
+                {anularMutation.isLoading ? (
+                  <><div className="spinner h-5 w-5 border-2" /> Anulando...</>
+                ) : (
+                  <><Ban size={18} /> Confirmar Anulación</>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </Layout>
   );

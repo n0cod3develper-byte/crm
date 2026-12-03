@@ -30,8 +30,8 @@ export const getResumenCartera = async (req, res, next) => {
 
 export const getFacturas = async (req, res, next) => {
   try {
-    const { estado, empresa_id, search, limit, offset } = req.query;
-    const facturas = await repo.getFacturas({ estado, empresa_id, search, limit, offset });
+    const { estado, empresa_id, search, fecha_desde, fecha_hasta, limit, offset } = req.query;
+    const facturas = await repo.getFacturas({ estado, empresa_id, search, fecha_desde, fecha_hasta, limit, offset });
     res.json({ success: true, data: facturas });
   } catch (err) { next(err); }
 };
@@ -76,7 +76,14 @@ export const updateFactura = async (req, res, next) => {
 export const anularFactura = async (req, res, next) => {
   try {
     const { motivo } = req.body;
-    await repo.anularFactura(req.params.id, motivo, req.user.id);
+    // FAC-H-01: validar motivo obligatorio con longitud mínima
+    if (!motivo || !motivo.trim() || motivo.trim().length < 5) {
+      return res.status(400).json({
+        success: false,
+        error: 'El motivo de anulación es obligatorio y debe tener al menos 5 caracteres'
+      });
+    }
+    await repo.anularFactura(req.params.id, motivo.trim(), req.user.id);
     res.json({ success: true, message: 'Factura anulada correctamente' });
   } catch (err) { next(err); }
 };

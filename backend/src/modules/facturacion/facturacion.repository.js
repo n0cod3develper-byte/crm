@@ -106,7 +106,7 @@ export class FacturacionRepository {
   /**
    * Obtener lista de facturas
    */
-  async getFacturas({ estado, empresa_id, search, limit = 50, offset = 0 }) {
+  async getFacturas({ estado, empresa_id, search, fecha_desde, fecha_hasta, limit = 50, offset = 0 }) {
     let sql = `
       SELECT f.*, e.name as empresa_nombre,
              (SELECT STRING_AGG(ot_consecutivo, ', ') FROM factura_ots WHERE factura_id = f.id) as ots_list,
@@ -127,12 +127,39 @@ export class FacturacionRepository {
       sql += ` AND f.empresa_id = $${params.length}`;
     }
 
-    if (search) {
-      params.push(`%${search}%`);
-      sql += ` AND (f.consecutivo_interno ILIKE $${params.length} OR f.numero_factura ILIKE $${params.length} OR e.name ILIKE $${params.length})`;
+    const searchTerm = typeof search === 'string' ? search.trim() : '';
+    if (searchTerm) {
+      params.push(`%${searchTerm}%`);
+      const p = `$${params.length}`;
+      sql += ` AND (
+        f.consecutivo_interno ILIKE ${p}
+        OR f.numero_factura ILIKE ${p}
+        OR e.name ILIKE ${p}
+        OR EXISTS (
+          SELECT 1 FROM factura_remisiones fr
+          WHERE fr.factura_id = f.id AND fr.remision_numero ILIKE ${p}
+        )
+        OR EXISTS (
+          SELECT 1 FROM factura_ots fo
+          WHERE fo.factura_id = f.id AND fo.ot_consecutivo ILIKE ${p}
+        )
+        OR TO_CHAR(COALESCE(f.fecha_factura, f.fecha_prefactura), 'DD/MM/YYYY') ILIKE ${p}
+        OR TO_CHAR(COALESCE(f.fecha_factura, f.fecha_prefactura), 'FMDD/FMMM/YYYY') ILIKE ${p}
+        OR TO_CHAR(COALESCE(f.fecha_factura, f.fecha_prefactura), 'YYYY-MM-DD') ILIKE ${p}
+      )`;
     }
 
-    sql += ` ORDER BY f.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+    if (fecha_desde) {
+      params.push(fecha_desde);
+      sql += ` AND COALESCE(f.fecha_factura, f.fecha_prefactura) >= $${params.length}::date`;
+    }
+
+    if (fecha_hasta) {
+      params.push(fecha_hasta);
+      sql += ` AND COALESCE(f.fecha_factura, f.fecha_prefactura) <= $${params.length}::date`;
+    }
+
+    sql += ` ORDER BY COALESCE(f.fecha_factura, f.fecha_prefactura) DESC, f.created_at DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
     params.push(limit, offset);
 
     const result = await query(sql, params);
@@ -203,7 +230,7 @@ export class FacturacionRepository {
       const otSql = `
         SELECT ot.id, ot.consecutivo, ot.empresa_id, ot.estado,
                liq.subtotal as liq_subtotal, liq.impuesto_valor as liq_iva, liq.total_final as liq_total,
-               liq.total_final - COALESCE((SELECT SUM(total_ot) FROM factura_ots fo WHERE fo.ot_id = ot.id), 0) AS saldo_pendiente
+               liq.total_final - COALESCE((SELECT SUM(total_ot) FROM factura_ots fo WHERE fo.ot_id = ot.id AND (fo.liberada_por_anulacion IS NULL OR fo.liberada_por_anulacion = FALSE)), 0) AS saldo_pendiente
         FROM ordenes_trabajo ot
         JOIN ot_liquidacion liq ON ot.id = liq.orden_trabajo_id
         WHERE ot.id = ANY($1)
@@ -348,7 +375,7 @@ export class FacturacionRepository {
       const remSql = `
         SELECT r.id, r.numero_remision, r.company_id, r.estado,
                r.total_bruto AS orig_subtotal, r.iva_valor AS orig_iva, r.total_neto AS orig_total,
-               r.total_neto - COALESCE((SELECT SUM(total_rem) FROM factura_remisiones fr WHERE fr.remision_id = r.id), 0) AS saldo_pendiente
+               r.total_neto - COALESCE((SELECT SUM(total_rem) FROM factura_remisiones fr WHERE fr.remision_id = r.id AND (fr.liberada_por_anulacion IS NULL OR fr.liberada_por_anulacion = FALSE)), 0) AS saldo_pendiente
         FROM remisiones r
         WHERE r.id = ANY($1)
       `;
@@ -513,7 +540,7 @@ export class FacturacionRepository {
         const remisionIds = remisiones.map(r => r.id);
         const remSql = `
           SELECT r.id, r.numero_remision, r.company_id, r.estado,
-                 r.total_neto - COALESCE((SELECT SUM(total_rem) FROM factura_remisiones fr WHERE fr.remision_id = r.id), 0) AS saldo_pendiente
+                 r.total_neto - COALESCE((SELECT SUM(total_rem) FROM factura_remisiones fr WHERE fr.remision_id = r.id AND (fr.liberada_por_anulacion IS NULL OR fr.liberada_por_anulacion = FALSE)), 0) AS saldo_pendiente
           FROM remisiones r
           WHERE r.id = ANY($1)
         `;
@@ -555,7 +582,7 @@ export class FacturacionRepository {
         const otIds = ots.map(o => o.id);
         const otSql = `
           SELECT ot.id, ot.consecutivo, ot.estado,
-                 liq.total_final - COALESCE((SELECT SUM(total_ot) FROM factura_ots fo WHERE fo.ot_id = ot.id), 0) AS saldo_pendiente
+                 liq.total_final - COALESCE((SELECT SUM(total_ot) FROM factura_ots fo WHERE fo.ot_id = ot.id AND (fo.liberada_por_anulacion IS NULL OR fo.liberada_por_anulacion = FALSE)), 0) AS saldo_pendiente
           FROM ordenes_trabajo ot
           JOIN ot_liquidacion liq ON ot.id = liq.orden_trabajo_id
           WHERE ot.id = ANY($1)
@@ -645,7 +672,7 @@ export class FacturacionRepository {
       for (const row of remsInFactura.rows) {
         // Calcular saldo pendiente real
         const checkSql = `
-          SELECT r.total_neto - COALESCE((SELECT SUM(total_rem) FROM factura_remisiones fr WHERE fr.remision_id = r.id), 0) AS saldo_pendiente
+          SELECT r.total_neto - COALESCE((SELECT SUM(total_rem) FROM factura_remisiones fr WHERE fr.remision_id = r.id AND (fr.liberada_por_anulacion IS NULL OR fr.liberada_por_anulacion = FALSE)), 0) AS saldo_pendiente
           FROM remisiones r WHERE r.id = $1
         `;
         const rCheck = await client.query(checkSql, [row.remision_id]);
@@ -669,7 +696,7 @@ export class FacturacionRepository {
       const otsInFactura = await client.query('SELECT ot_id FROM factura_ots WHERE factura_id = $1', [id]);
       for (const row of otsInFactura.rows) {
         const checkSql = `
-          SELECT liq.total_final - COALESCE((SELECT SUM(total_ot) FROM factura_ots fo WHERE fo.ot_id = ot.id), 0) AS saldo_pendiente
+          SELECT liq.total_final - COALESCE((SELECT SUM(total_ot) FROM factura_ots fo WHERE fo.ot_id = ot.id AND (fo.liberada_por_anulacion IS NULL OR fo.liberada_por_anulacion = FALSE)), 0) AS saldo_pendiente
           FROM ordenes_trabajo ot
           JOIN ot_liquidacion liq ON ot.id = liq.orden_trabajo_id
           WHERE ot.id = $1
@@ -703,31 +730,118 @@ export class FacturacionRepository {
       if (factRes.rows.length === 0) throw new NotFoundError('Factura');
       if (factRes.rows[0].estado === 'ANULADA') throw new BadRequestError('La factura ya está anulada');
 
-      // 1. Obtener relaciones antes de eliminarlas
+      // 1. Obtener relaciones antes de liberarlas
       const remsInFactura = await client.query('SELECT remision_id FROM factura_remisiones WHERE factura_id = $1', [id]);
       const otsInFactura = await client.query('SELECT ot_id FROM factura_ots WHERE factura_id = $1', [id]);
-      
-      // 2. Eliminar relaciones
-      await client.query('DELETE FROM factura_remisiones WHERE factura_id = $1', [id]);
-      await client.query('DELETE FROM factura_ots WHERE factura_id = $1', [id]);
 
-      // 3. Recalcular estado de remisiones
+      // 2. Buscar facturas complementarias (PREFACTURA) que comparten los mismos documentos
+      //    Cuando se factura parcialmente se crea una PREFACTURA automática con el saldo.
+      //    Al anular la factura parcial, esa complementaria también debe anularse.
+      const complementaryIds = new Set();
+
+      for (const row of otsInFactura.rows) {
+        const compRes = await client.query(
+          `SELECT DISTINCT fo.factura_id FROM factura_ots fo
+           JOIN facturas f ON f.id = fo.factura_id
+           WHERE fo.ot_id = $1 AND f.estado = 'PREFACTURA'
+             AND fo.factura_id != $2
+             AND (fo.liberada_por_anulacion IS NULL OR fo.liberada_por_anulacion = FALSE)`,
+          [row.ot_id, id]
+        );
+        for (const comp of compRes.rows) complementaryIds.add(comp.factura_id);
+      }
+
       for (const row of remsInFactura.rows) {
-        const checkOtros = await client.query('SELECT SUM(total_rem) as sum_rem FROM factura_remisiones WHERE remision_id = $1', [row.remision_id]);
+        const compRes = await client.query(
+          `SELECT DISTINCT fr.factura_id FROM factura_remisiones fr
+           JOIN facturas f ON f.id = fr.factura_id
+           WHERE fr.remision_id = $1 AND f.estado = 'PREFACTURA'
+             AND fr.factura_id != $2
+             AND (fr.liberada_por_anulacion IS NULL OR fr.liberada_por_anulacion = FALSE)`,
+          [row.remision_id, id]
+        );
+        for (const comp of compRes.rows) complementaryIds.add(comp.factura_id);
+      }
+
+      // 3. Anular facturas complementarias y liberar sus relaciones
+      for (const compId of complementaryIds) {
+        // Liberar relaciones de la complementaria
+        await client.query(
+          `UPDATE factura_remisiones SET liberada_por_anulacion = TRUE, liberada_at = NOW() WHERE factura_id = $1`,
+          [compId]
+        );
+        await client.query(
+          `UPDATE factura_ots SET liberada_por_anulacion = TRUE, liberada_at = NOW() WHERE factura_id = $1`,
+          [compId]
+        );
+        // Anular la factura complementaria
+        await client.query(`
+          UPDATE facturas SET
+            estado = 'ANULADA',
+            anulada_por = $1,
+            motivo_anulacion = $2,
+            updated_at = NOW()
+          WHERE id = $3
+        `, [cancelledBy, `Anulada automáticamente al anular factura principal — ${motivo}`, compId]);
+      }
+      
+      // 4. Marcar relaciones de esta factura como liberadas (FAC-H-02: conservar trazabilidad)
+      await client.query(
+        `UPDATE factura_remisiones SET liberada_por_anulacion = TRUE, liberada_at = NOW() WHERE factura_id = $1`,
+        [id]
+      );
+      await client.query(
+        `UPDATE factura_ots SET liberada_por_anulacion = TRUE, liberada_at = NOW() WHERE factura_id = $1`,
+        [id]
+      );
+
+      // 5. Recalcular estado de remisiones (solo considerar relaciones NO liberadas)
+      //    Incluir remisiones de facturas complementarias anuladas
+      const allRemisionIds = new Set(remsInFactura.rows.map(r => r.remision_id));
+      for (const compId of complementaryIds) {
+        const compRems = await client.query('SELECT remision_id FROM factura_remisiones WHERE factura_id = $1', [compId]);
+        for (const r of compRems.rows) allRemisionIds.add(r.remision_id);
+      }
+
+      for (const remId of allRemisionIds) {
+        const checkOtros = await client.query(
+          `SELECT SUM(total_rem) as sum_rem FROM factura_remisiones
+           WHERE remision_id = $1 AND (liberada_por_anulacion IS NULL OR liberada_por_anulacion = FALSE)`,
+          [remId]
+        );
         const sumOtros = parseFloat(checkOtros.rows[0].sum_rem || 0);
         const newState = sumOtros > 0 ? 'PARCIALMENTE_FACTURADA' : 'LIQUIDADA';
-        await client.query('UPDATE remisiones SET estado = $1, fecha_facturada = NULL WHERE id = $2', [newState, row.remision_id]);
+        const limpiarFacturaId = sumOtros === 0;
+        await client.query(
+          `UPDATE remisiones SET estado = $1, fecha_facturada = NULL${limpiarFacturaId ? ', factura_id = NULL' : ''} WHERE id = $2`,
+          [newState, remId]
+        );
       }
 
-      // 4. Recalcular estado de OTs
-      for (const row of otsInFactura.rows) {
-        const checkOtros = await client.query('SELECT SUM(total_ot) as sum_ot FROM factura_ots WHERE ot_id = $1', [row.ot_id]);
+      // 6. Recalcular estado de OTs (solo considerar relaciones NO liberadas)
+      //    Incluir OTs de facturas complementarias anuladas
+      const allOtIds = new Set(otsInFactura.rows.map(r => r.ot_id));
+      for (const compId of complementaryIds) {
+        const compOts = await client.query('SELECT ot_id FROM factura_ots WHERE factura_id = $1', [compId]);
+        for (const r of compOts.rows) allOtIds.add(r.ot_id);
+      }
+
+      for (const otId of allOtIds) {
+        const checkOtros = await client.query(
+          `SELECT SUM(total_ot) as sum_ot FROM factura_ots
+           WHERE ot_id = $1 AND (liberada_por_anulacion IS NULL OR liberada_por_anulacion = FALSE)`,
+          [otId]
+        );
         const sumOtros = parseFloat(checkOtros.rows[0].sum_ot || 0);
         const newState = sumOtros > 0 ? 'PARCIALMENTE_FACTURADA' : 'LIQUIDADA';
-        await client.query('UPDATE ordenes_trabajo SET estado = $1, fecha_facturada = NULL WHERE id = $2', [newState, row.ot_id]);
+        const limpiarFacturaId = sumOtros === 0;
+        await client.query(
+          `UPDATE ordenes_trabajo SET estado = $1, fecha_facturada = NULL${limpiarFacturaId ? ', factura_id = NULL' : ''} WHERE id = $2`,
+          [newState, otId]
+        );
       }
 
-      // 5. Anular factura
+      // 7. Anular factura principal
       await client.query(`
         UPDATE facturas SET
           estado = 'ANULADA',
