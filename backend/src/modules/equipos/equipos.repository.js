@@ -1,4 +1,5 @@
 import { query, withTransaction } from '../../config/database.js';
+import { BadRequestError } from '../../utils/errors.js';
 
 /**
  * Resuelve el centro de costos de una empresa por nombre (case-insensitive).
@@ -324,6 +325,12 @@ export class EquiposRepository {
         }
       }
 
+      // H1+H2: Extraer y consumir flag de autorización (NO persiste en BD)
+      const allowDecrement = data._allowDecrement === true;
+      delete data._allowDecrement;
+      // Limpiar campo force del body si llegó (H1: no usar como autorización)
+      delete data.force;
+
       const fields = [];
       const values = [];
       let i = 1;
@@ -331,13 +338,32 @@ export class EquiposRepository {
       const allowed = [
         'marca', 'modelo', 'serial', 'motor', 'combustible', 'capacidad_carga', 'color', 'empresa_id',
         'serie', 'tipo_equipo', 'capacidad_nominal', 'tipo_mastil', 'altura_maxima', 'tipo_propulsion',
-        'horometro_actual', 'odometro', 'fecha_horometro', 'fecha_odometro', 'ubicacion_fisica',
+        'horometro_actual', 'odometro', 'fecha_odometro', 'ubicacion_fisica',
         'ciudad_ubicacion', 'estado', 'motivo_estado', 'fecha_cambio_estado', 'foto_path', 'foto_url',
         'foto_thumb_url', 'actualizado_por', 'soat_vigente', 'soat_vencimiento', 'bonificacion_hora'
       ];
 
-      const currentRes = await client.query(`SELECT horometro_actual, odometro FROM equipos WHERE id = $1`, [id]);
+      // H2: Leer con FOR UPDATE para serializar escrituras concurrentes sobre el mismo equipo.
+      // Esto garantiza que la validación de decremento utiliza el valor vigente,
+      // no uno obsoleto leído fuera de la transacción.
+      const currentRes = await client.query(
+        `SELECT horometro_actual, odometro FROM equipos WHERE id = $1 FOR UPDATE`,
+        [id]
+      );
       const current = currentRes.rows[0];
+
+      // H1+H2: Validar decremento del horómetro DENTRO de la transacción (con valor bloqueado)
+      if ('horometro_actual' in data && data.horometro_actual !== undefined && data.horometro_actual !== null) {
+        const nuevoHorometro = parseFloat(data.horometro_actual);
+        if (!isNaN(nuevoHorometro) && current) {
+          const horometroActual = parseFloat(current.horometro_actual) || 0;
+          if (nuevoHorometro < horometroActual && !allowDecrement) {
+            throw new BadRequestError(
+              'El nuevo horómetro no puede ser menor al horómetro actual. Se requiere rol de administración para correcciones.'
+            );
+          }
+        }
+      }
 
       for (const key of allowed) {
         if (key in data) {

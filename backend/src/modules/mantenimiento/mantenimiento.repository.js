@@ -773,7 +773,7 @@ export class MantenimientoRepository {
           const { equipo_id, horometro_final } = otRes.rows[0];
           if (equipo_id && horometro_final !== null && horometro_final !== undefined) {
               const finalHoro = parseFloat(horometro_final);
-              if (!isNaN(finalHoro) && finalHoro > 0) {
+              if (!isNaN(finalHoro) && finalHoro >= 0) {
                   await client.query(`
                       UPDATE equipos SET
                         horometro_actual = GREATEST(horometro_actual, $1),

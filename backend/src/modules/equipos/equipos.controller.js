@@ -87,7 +87,7 @@ export const equiposController = {
       validateFields(req.body);
 
       const userStr = req.user ? `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email : 'Sistema';
-      
+
       const equipo = await repo.create({
         ...req.body,
         actualizado_por: userStr
@@ -109,7 +109,7 @@ export const equiposController = {
       if ('centro_costo_nombre' in req.body && !centro_costo_nombre) {
         throw new BadRequestError('El centro de costos es obligatorio');
       }
-      
+
       if (serial) {
         const existing = await repo.findBySerial(serial);
         if (existing && existing.id !== id) {
@@ -120,10 +120,13 @@ export const equiposController = {
       validateFields(req.body, { motorActual: current.motor });
 
       const userStr = req.user ? `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email : 'Sistema';
+      const isAdminOrGerencia = req.user && ['admin', 'gerencia'].includes(req.user.role);
 
       const equipo = await repo.update(id, {
         ...req.body,
-        actualizado_por: userStr
+        actualizado_por: userStr,
+        // H1+H2: Pasar autorización server-side al repositorio para validación transaccional
+        _allowDecrement: isAdminOrGerencia
       });
 
       res.json({ success: true, data: equipo });
@@ -160,7 +163,7 @@ export const equiposController = {
       const { estado_nuevo, motivo } = req.body;
 
       if (!estado_nuevo) throw new BadRequestError('El nuevo estado es obligatorio');
-      
+
       const validEstados = ['OPERATIVO', 'EN_MANTENIMIENTO', 'FUERA_DE_SERVICIO', 'ALQUILADO', 'RETIRADO'];
       if (!validEstados.includes(estado_nuevo)) {
         throw new BadRequestError('Estado de equipo no válido');
@@ -219,16 +222,15 @@ export const equiposController = {
       const equipo = await repo.findById(id);
       if (!equipo) throw new NotFoundError('Equipo');
 
-      const horometroActual = parseFloat(equipo.horometro_actual) || 0;
-      if (nuevoHorometro < horometroActual) {
-        throw new BadRequestError('El nuevo horómetro no puede ser menor al horómetro actual');
-      }
-
       const userStr = req.user ? `${req.user.nombre || ''} ${req.user.apellido || ''}`.trim() || req.user.email : 'Sistema';
+      // H1: Autorización verificada server-side, sin campo force del body
+      const isAdminOrGerencia = req.user && ['admin', 'gerencia'].includes(req.user.role);
 
+      // H2: La validación de decremento se realiza dentro de la transacción del repositorio
       await repo.update(id, {
         horometro_actual: nuevoHorometro,
-        actualizado_por: userStr
+        actualizado_por: userStr,
+        _allowDecrement: isAdminOrGerencia
       });
 
       res.json({ success: true, message: 'Horómetro actualizado correctamente' });
