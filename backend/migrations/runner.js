@@ -178,14 +178,13 @@ const MIGRATION_FILES = [
   '140_leads_borrado_logico.sql',
   '141_lead_gestiones.sql',
   '142_lead_historial_nota_inmutabilidad.sql',
-  '145_ubicacion_consecutivo_por_familia.sql',
-  // ── Horómetros tramos (11 Nov 2026) ──
-  '138_horometros_tramos_y_correcciones.sql',
-  '139_fix_remisiones_estado_pendiente.sql',
-  '140_remision_tramos_add_updated_at.sql',
   // ── Facturación: trazabilidad anulación (18 Nov 2026) ──
   '141_factura_relaciones_trazabilidad.sql',
   '142_fix_vistas_liberada_anulacion.sql',
+  // ── Cotizaciones: historial y notificaciones (5 Nov 2026) ──
+  '143_cotizaciones_historial_trazabilidad.sql',
+  '144_notificaciones_genericas.sql',
+  '145_ubicacion_consecutivo_por_familia.sql',
   // ── Empleados: nuevos campos laborales y personales (27 Nov 2026) ──
   '146_employees_nuevos_campos.sql',
   // ── Equipos: normalización de fabricantes de motor (30 Nov 2026) ──
@@ -197,6 +196,8 @@ const MIGRATION_FILES = [
   // ── Contratos: reparación RBAC y módulo de contratos (1 Dic 2026) ──
   '150_fix_users_rol_id.sql',
   '151_contratos_module.sql',
+  // ── Gerencia: permiso de edición en cotizaciones-servicios (renumerada desde 143) ──
+  '152_gerencia_editar_cotizaciones_servicios.sql',
 ];
 
 /**

@@ -173,6 +173,25 @@ app.get('/health', async (_req, res) => {
   }
 });
 
+// ─── Versión desplegada ──────────────────────────────────────
+app.get('/version', async (_req, res) => {
+  try {
+    const { rows } = await db.query(
+      'SELECT filename, applied_at FROM _migrations ORDER BY id DESC LIMIT 1'
+    );
+    res.json({
+      name: '@cargar-crm/backend',
+      version: '1.0.0',
+      env: env.NODE_ENV,
+      ultima_migracion: rows[0] || null,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    logger.error('Version check failed', { error: error.message });
+    res.status(503).json({ status: 'error', error: error.message });
+  }
+});
+
 // ─── API v1 ──────────────────────────────────────────────────
 const API = '/api/v1';
 app.use(`${API}/webhooks`,      webhooksRoutes);
@@ -278,7 +297,14 @@ async function bootstrap() {
     const output = execSync(`node "${runnerPath}"`, { cwd: backendRoot, stdio: 'pipe', encoding: 'utf-8' });
     logger.info('✅ Migraciones completadas:\n' + output);
   } catch (err) {
-    logger.warn('⚠️ Error ejecutando migraciones (el servidor continuará):', { error: err.message, output: err.stdout || '' });
+    // Un fallo de migración deja el esquema en un estado indeterminado: no se
+    // debe arrancar el servidor con la base a medio migrar.
+    logger.error('❌ Error ejecutando migraciones; se aborta el arranque', {
+      error: err.message,
+      output: err.stdout || '',
+      stderr: err.stderr || '',
+    });
+    process.exit(1);
   }
 
   await connectRedis();
