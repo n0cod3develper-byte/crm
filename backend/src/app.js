@@ -42,6 +42,7 @@ import mantenimientoRoutes from './modules/mantenimiento/mantenimiento.routes.js
 import proveedoresRoutes from './modules/proveedores/proveedores.routes.js';
 import comprasRoutes from './modules/compras/compras.routes.js';
 import documentosRoutes from './modules/documentos/documentos.routes.js';
+import contratosRoutes from './modules/contratos/contratos.routes.js';
 import webhooksRoutes from './modules/webhooks/webhooks.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import rolesRoutes from './modules/roles/roles.routes.js';
@@ -69,6 +70,7 @@ import busquedaGlobalRoutes from './modules/busqueda-global/busquedaGlobal.route
 import horasExtrasRoutes from './modules/horas_extras/horasExtras.routes.js';
 import { iniciarJobCierreAutomatico } from './jobs/turnosCierreAutomatico.job.js';
 import { iniciarJobSoatEmail } from './jobs/soatEmailNotifier.js';
+import { iniciarJobContratosAlertas } from './jobs/contratosAlertas.job.js';
 import { iniciarJobCierreContableOT } from './jobs/cierreContableOT.job.js';
 import { iniciarJobEnvioCampanas } from './jobs/emailCampanaJob.js';
 import { iniciarJobRebotes } from './jobs/emailRebotesJob.js';
@@ -209,6 +211,7 @@ app.use(`${API}/mantenimiento`, mantenimientoRoutes);
 app.use(`${API}/proveedores`, proveedoresRoutes);
 app.use(`${API}/compras`, comprasRoutes);
 app.use(`${API}/documentos`, documentosRoutes);
+app.use(`${API}/contratos`, contratosRoutes);
 app.use(`${API}/facturacion`, facturacionRoutes);
 app.use(`${API}/catalogo-servicios`, catalogoServiciosRoutes);
 app.use(`${API}/servicios`, serviciosRoutes);
@@ -285,6 +288,13 @@ async function bootstrap() {
 
   // Iniciar job de notificaciones de SOAT (06:00 America/Bogota)
   iniciarJobSoatEmail();
+
+  // Iniciar job de alertas de contratos (07:00 America/Bogota)
+  if (env.CONTRATOS_JOB_ENABLED) {
+    iniciarJobContratosAlertas();
+  } else {
+    logger.info('[Contratos] Job de alertas deshabilitado por CONTRATOS_JOB_ENABLED=false');
+  }
 
   // Iniciar job de cierre contable mensual de OTs
   iniciarJobCierreContableOT();

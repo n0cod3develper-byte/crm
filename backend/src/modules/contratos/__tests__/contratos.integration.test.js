@@ -1,0 +1,362 @@
+import 'dotenv/config';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import ExcelJS from 'exceljs';
+import { db } from '../../../config/database.js';
+import { contratosRepository } from '../contratos.repository.js';
+import { contratosService } from '../contratos.service.js';
+import { contratosImportService } from '../contratos.import.service.js';
+
+/**
+ * Pruebas de integración del módulo de contratos contra PostgreSQL.
+ * Se omiten si la base conectada no parece de prueba.
+ */
+let disponible = false;
+let nombreBase = '';
+try {
+  const r = await db.query('SELECT current_database() AS db');
+  nombreBase = r.rows[0].db;
+  disponible = /(prueba|test|dev|local|sandbox|tmp|respaldo)/i.test(nombreBase);
+} catch {
+  disponible = false;
+}
+
+if (!disponible) {
+  console.warn(
+    `\n⚠️  Suite de integración de contratos OMITIDA: ${
+      nombreBase ? `la base "${nombreBase}" no parece de prueba` : 'sin conexión'
+    }.\n`
+  );
+}
+
+const cond = disponible ? describe : describe.skip;
+const PREFIJO = `TST-${Date.now()}`;
+const creados = [];
+let empresaId = null;
+let empresaNit = null;
+let usuarios = [];
+
+const req = {
+  userId: null,
+  user: { id: null, full_name: 'Pruebas Contratos' },
+  originalUrl: '/test/contratos',
+  method: 'POST',
+  ip: '127.0.0.1',
+  get: () => 'jest',
+};
+
+async function crearContrato(codigo, fechaAjuste, extra = {}) {
+  const id = await contratosRepository.crear(
+    {
+      empresa_id: empresaId,
+      codigo,
+      objeto: 'Contrato temporal de pruebas',
+      fecha_inicio: '2026-01-01',
+      fecha_fin: null,
+      periodicidad_ajuste_meses: 12,
+      fecha_proximo_ajuste: fechaAjuste,
+      tarifa_vigente: 1000000,
+      moneda: 'COP',
+      unidad_tarifa: 'MENSUAL',
+      documento_url: null,
+      observaciones: 'Prueba automatizada',
+      usuario_id: usuarios[0].id,
+      ...extra,
+    },
+    null
+  );
+  creados.push(id);
+  await contratosRepository.reemplazarResponsables(
+    id,
+    [{ usuario_id: usuarios[0].id, tipo: 'PRINCIPAL' }],
+    null
+  );
+  return id;
+}
+
+async function alertasDe(contratoId) {
+  return (await contratosRepository.listarAlertas(contratoId)).sort((a, b) => a.id - b.id);
+}
+
+beforeAll(async () => {
+  if (!disponible) return;
+  const empresa = await db.query(
+    `SELECT id, nit FROM companies WHERE nit IS NOT NULL
+     ORDER BY created_at ASC NULLS LAST LIMIT 1`
+  );
+  const users = await db.query(
+    `SELECT id FROM users WHERE is_active = TRUE AND email IS NOT NULL ORDER BY created_at ASC LIMIT 2`
+  );
+  empresaId = empresa.rows[0]?.id || null;
+  empresaNit = empresa.rows[0]?.nit || null;
+  usuarios = users.rows;
+  if (!empresaId || !empresaNit || !usuarios.length) {
+    throw new Error('La base de prueba no tiene empresa con NIT o usuarios activos');
+  }
+  req.userId = usuarios[0].id;
+  req.user.id = usuarios[0].id;
+});
+
+afterEach(async () => {
+  if (!disponible) return;
+  while (creados.length) {
+    const id = creados.pop();
+    await db.query('DELETE FROM contratos WHERE id = $1', [id]);
+  }
+  await db.query(`DELETE FROM audit_logs WHERE ruta LIKE '/test/contratos%'`);
+});
+
+cond('Contratos: reintento de calendario 403', () => {
+  test('un ERROR 403 se reintenta aunque haya superado 5 intentos', async () => {
+    const ajuste = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS fecha`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-403`, ajuste.rows[0].fecha);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada,
+          estado, reintentable, intentos, ultimo_error_codigo, ultimo_error)
+       VALUES
+         ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 11, '403', 'Calendario no habilitado'),
+         ($1, $2, 'T-15', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 11, '500', 'Error temporal'),
+         ($1, $2, 'T-7',  'CALENDARIO', $3, $2, 'ENVIADA', TRUE, 1, NULL, NULL)`,
+      [contratoId, ajuste.rows[0].fecha, usuarios[0].id]
+    );
+
+    const pendientes = await contratosRepository.alertasCalendarioPendientes(500);
+    const delContrato = pendientes.filter((a) => a.contrato_id === contratoId);
+
+    expect(delContrato).toHaveLength(1);
+    expect(delContrato[0].tipo_alerta).toBe('T-30');
+    expect(delContrato[0].ultimo_error_codigo).toBe('403');
+    expect(delContrato[0].intentos).toBe(11);
+  });
+
+  test('un 403 fuera de la ventana de 30 días no se procesa', async () => {
+    const ajuste = await db.query(
+      `SELECT to_char(CURRENT_DATE + 60, 'YYYY-MM-DD') AS fecha`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-403-FUERA`, ajuste.rows[0].fecha);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada,
+          estado, reintentable, intentos, ultimo_error_codigo)
+       VALUES ($1, $2, 'T-60', 'CALENDARIO', $3, CURRENT_DATE + 31, 'ERROR', TRUE, 11, '403')`,
+      [contratoId, ajuste.rows[0].fecha, usuarios[0].id]
+    );
+
+    const pendientes = await contratosRepository.alertasCalendarioPendientes(500);
+    expect(pendientes.some((a) => a.contrato_id === contratoId)).toBe(false);
+  });
+
+  test('el detalle expone updated_at en las alertas', async () => {
+    const ajuste = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS fecha`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-UPDATED`, ajuste.rows[0].fecha);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada,
+          estado, reintentable, intentos, ultimo_error_codigo)
+       VALUES ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 1, '403')`,
+      [contratoId, ajuste.rows[0].fecha, usuarios[0].id]
+    );
+
+    const detalle = await contratosService.obtener(contratoId);
+    expect(detalle.alertas).toHaveLength(1);
+    expect(detalle.alertas[0].updated_at).toBeTruthy();
+  });
+});
+
+cond('Contratos: ciclo de alertas', () => {
+  test('cambiar la fecha del próximo ajuste cancela las alertas del ciclo anterior', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual,
+              to_char(CURRENT_DATE + 50, 'YYYY-MM-DD') AS nueva`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-CICLO`, fecha.rows[0].actual);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada, estado)
+       VALUES
+         ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'PENDIENTE'),
+         ($1, $2, 'T-30', 'EMAIL', NULL, $2, 'PENDIENTE')`,
+      [contratoId, fecha.rows[0].actual, usuarios[0].id]
+    );
+
+    const resultado = await contratosService.actualizar(
+      contratoId,
+      { fecha_proximo_ajuste: fecha.rows[0].nueva },
+      req
+    );
+
+    expect(resultado.contrato.fecha_proximo_ajuste).toBe(fecha.rows[0].nueva);
+    expect(resultado.alertas_canceladas).toBe(2);
+
+    const alertas = await alertasDe(contratoId);
+    expect(alertas).toHaveLength(2);
+    expect(alertas.every((a) => a.estado === 'CANCELADA')).toBe(true);
+  });
+
+  test('aplicar un ajuste registra historial y cancela las alertas del ciclo', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 10, 'YYYY-MM-DD') AS actual`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-AJUSTE`, fecha.rows[0].actual);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada, estado)
+       VALUES ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'PENDIENTE')`,
+      [contratoId, fecha.rows[0].actual, usuarios[0].id]
+    );
+
+    const resultado = await contratosService.aplicarAjuste(
+      contratoId,
+      {
+        fecha_efectiva: fecha.rows[0].actual,
+        tarifa_nueva: 1200000,
+        porcentaje: null,
+        nota: 'Ajuste de prueba',
+        fecha_proximo_ajuste_actual: fecha.rows[0].actual,
+      },
+      req
+    );
+
+    expect(Number(resultado.ajuste.tarifa_anterior)).toBe(1000000);
+    expect(Number(resultado.ajuste.tarifa_nueva)).toBe(1200000);
+    expect(Number(resultado.ajuste.porcentaje)).toBe(20);
+    expect(resultado.ajuste.fecha_proximo_ajuste > fecha.rows[0].actual).toBe(true);
+    expect(resultado.contrato.ajustes).toHaveLength(1);
+    expect(resultado.alertas_canceladas).toBe(1);
+
+    const alertas = await alertasDe(contratoId);
+    expect(alertas[0].estado).toBe('CANCELADA');
+  });
+
+  test('anular el contrato cancela todas sus alertas pendientes', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-ANULAR`, fecha.rows[0].actual);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada, estado)
+       VALUES
+         ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'PENDIENTE'),
+         ($1, $2, 'T-30', 'EMAIL', NULL, $2, 'PENDIENTE')`,
+      [contratoId, fecha.rows[0].actual, usuarios[0].id]
+    );
+
+    const resultado = await contratosService.anular(
+      contratoId,
+      { motivo: 'Contrato anulado por prueba automatizada' },
+      req
+    );
+
+    expect(resultado.contrato.estado_contractual).toBe('ANULADO');
+    expect(resultado.alertas_canceladas).toBe(2);
+    const alertas = await alertasDe(contratoId);
+    expect(alertas.every((a) => a.estado === 'CANCELADA')).toBe(true);
+  });
+
+  test('dos ajustes concurrentes: uno gana y el otro recibe 409', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 10, 'YYYY-MM-DD') AS actual`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-CONCURRENTE`, fecha.rows[0].actual);
+    const datos = {
+      fecha_efectiva: fecha.rows[0].actual,
+      tarifa_nueva: 1100000,
+      porcentaje: null,
+      nota: 'Ajuste concurrente de prueba',
+      fecha_proximo_ajuste_actual: fecha.rows[0].actual,
+    };
+
+    const resultados = await Promise.allSettled([
+      contratosService.aplicarAjuste(contratoId, datos, req),
+      contratosService.aplicarAjuste(contratoId, datos, req),
+    ]);
+
+    const exitosos = resultados.filter((r) => r.status === 'fulfilled');
+    const fallidos = resultados.filter((r) => r.status === 'rejected');
+    expect(exitosos).toHaveLength(1);
+    expect(fallidos).toHaveLength(1);
+    expect(fallidos[0].reason.statusCode).toBe(409);
+
+    const ajustes = await db.query(
+      `SELECT COUNT(*)::int AS n FROM contrato_ajustes WHERE contrato_id = $1`,
+      [contratoId]
+    );
+    expect(ajustes.rows[0].n).toBe(1);
+  });
+});
+
+async function escribirExcel(filas) {
+  const workbook = new ExcelJS.Workbook();
+  const hoja = workbook.addWorksheet('Contratos');
+  hoja.addRow([
+    'NIT Empresa *',
+    'Código *',
+    'Fecha Inicio * (AAAA-MM-DD)',
+    'Tarifa Vigente *',
+  ]);
+  filas.forEach((fila) => hoja.addRow(fila));
+  const ruta = path.join(
+    os.tmpdir(),
+    `contratos-${Date.now()}-${Math.floor(Math.random() * 1e6)}.xlsx`
+  );
+  await workbook.xlsx.writeFile(ruta);
+  return ruta;
+}
+
+cond('Contratos: importación parcial', () => {
+  test('inserta las filas válidas y reporta las inválidas sin abortar todo', async () => {
+    const codigo = `${PREFIJO}-IMP`;
+    const ruta = await escribirExcel([
+      [empresaNit, codigo, '2026-02-01', 1000000],
+      ['999999999', `${PREFIJO}-IMP-MAL`, '2026-02-01', 1000000],
+      [empresaNit, codigo, '2026-02-01', 1000000],
+    ]);
+
+    try {
+      const resultado = await contratosImportService.importar({ path: ruta }, req);
+
+      expect(resultado.total).toBe(3);
+      expect(resultado.insertados).toBe(1);
+      expect(resultado.omitidos).toBe(2);
+      expect(resultado.errores).toHaveLength(2);
+      expect(resultado.errores[0].fila).toBe(3);
+      expect(resultado.errores[1].motivo).toMatch(/ya existe/i);
+
+      const creado = await db.query(
+        `SELECT id FROM contratos WHERE empresa_id = $1 AND codigo = $2`,
+        [empresaId, codigo]
+      );
+      expect(creado.rowCount).toBe(1);
+      creados.push(creado.rows[0].id);
+    } finally {
+      fs.unlinkSync(ruta);
+    }
+  });
+
+  test('la plantilla se genera con las columnas obligatorias', async () => {
+    const buffer = await contratosImportService.generarPlantilla();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+    const hoja = workbook.getWorksheet('Contratos');
+    const encabezados = [];
+    hoja.getRow(1).eachCell((celda) => encabezados.push(String(celda.value)));
+
+    expect(encabezados).toContain('NIT Empresa *');
+    expect(encabezados).toContain('Código *');
+    expect(encabezados).toContain('Fecha Inicio * (AAAA-MM-DD)');
+    expect(encabezados).toContain('Tarifa Vigente *');
+  });
+});

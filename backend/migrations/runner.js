@@ -194,6 +194,9 @@ const MIGRATION_FILES = [
   '148_contacts_estado.sql',
   // ── Mantenimiento: municipio en OT (30 Nov 2026) ──
   '149_ordenes_trabajo_municipio.sql',
+  // ── Contratos: reparación RBAC y módulo de contratos (1 Dic 2026) ──
+  '150_fix_users_rol_id.sql',
+  '151_contratos_module.sql',
 ];
 
 /**

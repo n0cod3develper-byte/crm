@@ -1,0 +1,41 @@
+{
+  "fecha": "2026-12-09T19:30:03.387Z",
+  "res": [
+    {
+      "id": "P9",
+      "esperado": "1 correo + 2 eventos, una sola vez",
+      "obtenido": "generacion={\"contratos\":2,\"emails\":1,\"calendarios\":2} envio={\"procesadas\":1,\"enviadas\":1,\"errores\":0} calendario={\"procesadas\":2,\"creadas\":2,\"errores\":0} alertas=[\"T-30/EMAIL/ENVIADA\",\"T-30/CALENDARIO/ENVIADA\",\"DIA_AJUSTE/CALENDARIO/ENVIADA\"]",
+      "ok": true
+    },
+    {
+      "id": "P10a",
+      "esperado": "Sin duplicados en segunda ejecución",
+      "obtenido": "envio={\"procesadas\":0,\"enviadas\":0,\"errores\":0} calendario={\"procesadas\":0,\"creadas\":0,\"errores\":0} alertas=3",
+      "ok": true
+    },
+    {
+      "id": "P10b",
+      "esperado": "Segunda instancia omitida por el lock",
+      "obtenido": "{\"omitido\":true,\"motivo\":\"lock_no_disponible\"}",
+      "ok": true
+    },
+    {
+      "id": "P10c",
+      "esperado": "Una instancia trabaja, la otra se omite; sin duplicados",
+      "obtenido": "omitidos=1 correos=1 eventos=2 correoEstado=ENVIADA",
+      "ok": true
+    },
+    {
+      "id": "P11",
+      "esperado": "Falla controlada, el job continúa",
+      "obtenido": "jobSinError=true alertasC=0 resumen={\"contratos\":4,\"emails\":0,\"calendarios\":0}",
+      "ok": true
+    },
+    {
+      "id": "LIMPIEZA",
+      "esperado": "Sin residuos",
+      "obtenido": "4 eventos borrados, 3 contratos eliminados, config restaurada",
+      "ok": true
+    }
+  ]
+}

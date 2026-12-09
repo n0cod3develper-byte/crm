@@ -1,0 +1,520 @@
+import fs from 'fs';
+import ExcelJS from 'exceljs';
+import { withTransaction } from '../../config/database.js';
+import { documentoService } from '../../services/documentoService.js';
+import { detectarTipoReal } from '../../services/fileTypeService.js';
+import { AuditLogRepository } from '../admin/auditLog.repository.js';
+import { AppError } from '../../utils/errors.js';
+import { contratosRepository } from './contratos.repository.js';
+import {
+  validar,
+  crearContratoSchema,
+  actualizarContratoSchema,
+  aplicarAjusteSchema,
+  anularContratoSchema,
+  configuracionSchema,
+} from './contratos.schema.js';
+import { CONFIG_DEFAULT, DIAS_ALERTA_PERMITIDOS } from './contratos.constants.js';
+
+function errorHttp(statusCode, mensaje) {
+  return new AppError(mensaje, statusCode);
+}
+
+function normalizarContrato(fila) {
+  if (!fila) return null;
+  return {
+    ...fila,
+    estado: fila.estado_calculado,
+    estado_contractual: fila.estado,
+    dias_para_ajuste:
+      fila.dias_para_ajuste === null || fila.dias_para_ajuste === undefined
+        ? null
+        : Number(fila.dias_para_ajuste),
+  };
+}
+
+function ordenarDias(dias) {
+  return [...new Set(dias)].sort((a, b) => b - a);
+}
+
+async function auditar(req, accion, datosAntes, datosDespues, ruta) {
+  try {
+    await AuditLogRepository.insertar({
+      userId: req.user?.id,
+      userName: req.user?.full_name || req.user?.email,
+      modulo: 'contratos',
+      accion,
+      ruta: ruta || req.originalUrl,
+      metodo: req.method,
+      datosAntes,
+      datosDespues,
+      ipAddress: req.ip,
+      userAgent: req.get?.('user-agent'),
+    });
+  } catch {
+    // La auditoría no debe tumbar la operación principal.
+  }
+}
+
+function validarResponsables(responsables) {
+  const ids = responsables.map((r) => r.usuario_id);
+  if (new Set(ids).size !== ids.length) {
+    throw errorHttp(422, 'Un usuario no puede repetirse como responsable');
+  }
+  const principales = responsables.filter((r) => r.tipo === 'PRINCIPAL');
+  if (principales.length !== 1) {
+    throw errorHttp(422, 'Debe existir exactamente un responsable principal');
+  }
+}
+
+function validarFechas(fechaInicio, fechaFin) {
+  if (fechaFin && fechaFin < fechaInicio) {
+    throw errorHttp(422, 'La fecha de fin no puede ser anterior a la fecha de inicio');
+  }
+}
+
+async function validarUsuarios(responsables, client) {
+  validarResponsables(responsables);
+  const usuarios = await contratosRepository.usuariosPorIds(
+    responsables.map((r) => r.usuario_id),
+    client
+  );
+  if (usuarios.length !== responsables.length) {
+    throw errorHttp(422, 'Uno o más responsables no existen o están inactivos');
+  }
+  return usuarios;
+}
+
+export class ContratosService {
+  async listar(filtros) {
+    const { filas, total } = await contratosRepository.listar(filtros);
+    return {
+      data: filas.map(normalizarContrato),
+      pagination: {
+        page: filtros.page,
+        limit: filtros.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / filtros.limit)),
+      },
+    };
+  }
+
+  async obtener(id) {
+    const fila = await contratosRepository.obtenerPorId(id);
+    if (!fila) throw errorHttp(404, 'Contrato no encontrado');
+
+    const [responsables, ajustes, alertas] = await Promise.all([
+      contratosRepository.listarResponsables(id),
+      contratosRepository.listarAjustes(id),
+      contratosRepository.listarAlertas(id),
+    ]);
+
+    return { ...normalizarContrato(fila), responsables, ajustes, alertas };
+  }
+
+  async crear(datosEntrada, req) {
+    const datos = validar(crearContratoSchema, datosEntrada);
+    validarFechas(datos.fecha_inicio, datos.fecha_fin);
+
+    const id = await withTransaction(async (client) => {
+      const empresa = await contratosRepository.empresaPorId(datos.empresa_id, client);
+      if (!empresa) throw errorHttp(422, 'La empresa seleccionada no existe');
+
+      if (await contratosRepository.existeCodigo(datos.empresa_id, datos.codigo, null, client)) {
+        throw errorHttp(409, 'Ya existe un contrato con ese código para la empresa');
+      }
+
+      await validarUsuarios(datos.responsables, client);
+
+      const nuevoId = await contratosRepository.crear(
+        { ...datos, usuario_id: req.userId },
+        client
+      );
+      await contratosRepository.reemplazarResponsables(nuevoId, datos.responsables, client);
+      return nuevoId;
+    });
+
+    const creado = await this.obtener(id);
+    await auditar(req, 'CREAR_CONTRATO', null, {
+      id,
+      empresa_id: creado.empresa_id,
+      codigo: creado.codigo,
+      fecha_proximo_ajuste: creado.fecha_proximo_ajuste,
+    });
+    return creado;
+  }
+
+  async actualizar(id, datosEntrada, req) {
+    const cambios = validar(actualizarContratoSchema, datosEntrada);
+    if (!Object.keys(cambios).length) {
+      throw errorHttp(422, 'No se enviaron cambios');
+    }
+
+    let antes = null;
+    const alertasCanceladas = [];
+
+    await withTransaction(async (client) => {
+      const actual = await contratosRepository.obtenerBasicoParaActualizar(id, client);
+      if (!actual) throw errorHttp(404, 'Contrato no encontrado');
+      if (actual.estado === 'ANULADO') {
+        throw errorHttp(409, 'No se puede editar un contrato anulado');
+      }
+      antes = actual;
+
+      const completo = {
+        empresa_id: cambios.empresa_id ?? actual.empresa_id,
+        codigo: cambios.codigo ?? actual.codigo,
+        objeto: cambios.objeto !== undefined ? cambios.objeto : actual.objeto,
+        fecha_inicio: cambios.fecha_inicio ?? actual.fecha_inicio,
+        fecha_fin: cambios.fecha_fin !== undefined ? cambios.fecha_fin : actual.fecha_fin,
+        periodicidad_ajuste_meses:
+          cambios.periodicidad_ajuste_meses ?? actual.periodicidad_ajuste_meses,
+        fecha_proximo_ajuste:
+          cambios.fecha_proximo_ajuste !== undefined
+            ? cambios.fecha_proximo_ajuste
+            : actual.fecha_proximo_ajuste,
+        tarifa_vigente: cambios.tarifa_vigente ?? actual.tarifa_vigente,
+        moneda: cambios.moneda ?? actual.moneda,
+        unidad_tarifa:
+          cambios.unidad_tarifa !== undefined ? cambios.unidad_tarifa : actual.unidad_tarifa,
+        documento_url:
+          cambios.documento_url !== undefined ? cambios.documento_url : actual.documento_url,
+        observaciones:
+          cambios.observaciones !== undefined ? cambios.observaciones : actual.observaciones,
+        usuario_id: req.userId,
+      };
+
+      if (!completo.fecha_proximo_ajuste) {
+        completo.fecha_proximo_ajuste = await contratosRepository.calcularSiguienteCiclo(
+          completo.fecha_inicio,
+          completo.periodicidad_ajuste_meses,
+          client
+        );
+      }
+      validarFechas(completo.fecha_inicio, completo.fecha_fin);
+
+      if (cambios.empresa_id || cambios.codigo) {
+        if (completo.empresa_id !== actual.empresa_id) {
+          const empresa = await contratosRepository.empresaPorId(completo.empresa_id, client);
+          if (!empresa) throw errorHttp(422, 'La empresa seleccionada no existe');
+        }
+        const duplicado = await contratosRepository.existeCodigo(
+          completo.empresa_id,
+          completo.codigo,
+          id,
+          client
+        );
+        if (duplicado) {
+          throw errorHttp(409, 'Ya existe un contrato con ese código para la empresa');
+        }
+      }
+
+      if (cambios.responsables) {
+        await validarUsuarios(cambios.responsables, client);
+      }
+
+      await contratosRepository.actualizar(id, completo, client);
+
+      if (cambios.responsables) {
+        await contratosRepository.reemplazarResponsables(id, cambios.responsables, client);
+      }
+
+      const cambioCiclo =
+        completo.fecha_proximo_ajuste !== actual.fecha_proximo_ajuste ||
+        completo.periodicidad_ajuste_meses !== actual.periodicidad_ajuste_meses;
+      if (cambioCiclo) {
+        const canceladas = await contratosRepository.cancelarTodasAlertasPendientes(id, client);
+        alertasCanceladas.push(...canceladas);
+      }
+    });
+
+    const actualizado = await this.obtener(id);
+    await auditar(req, 'EDITAR_CONTRATO', antes, {
+      id,
+      codigo: actualizado.codigo,
+      fecha_proximo_ajuste: actualizado.fecha_proximo_ajuste,
+    });
+    if (cambios.responsables) {
+      await auditar(req, 'CAMBIAR_RESPONSABLES', null, {
+        contrato_id: id,
+        responsables: actualizado.responsables.map((r) => ({
+          usuario_id: r.usuario_id,
+          tipo: r.tipo,
+        })),
+      });
+    }
+
+    return { contrato: actualizado, alertas_canceladas: alertasCanceladas.length };
+  }
+
+  async aplicarAjuste(id, datosEntrada, req) {
+    const datos = validar(aplicarAjusteSchema, datosEntrada);
+
+    let resultado = null;
+    const alertasCanceladas = [];
+
+    await withTransaction(async (client) => {
+      const actual = await contratosRepository.obtenerBasicoParaActualizar(id, client);
+      if (!actual) throw errorHttp(404, 'Contrato no encontrado');
+      if (actual.estado !== 'VIGENTE') {
+        throw errorHttp(409, 'Solo se puede aplicar ajuste a contratos vigentes');
+      }
+      if (datos.fecha_proximo_ajuste_actual !== actual.fecha_proximo_ajuste) {
+        throw errorHttp(
+          409,
+          'El ciclo del contrato cambió. Recargue la información antes de aplicar el ajuste'
+        );
+      }
+      if (datos.fecha_efectiva < actual.fecha_inicio) {
+        throw errorHttp(422, 'La fecha efectiva no puede ser anterior al inicio del contrato');
+      }
+
+      const tarifaAnterior = Number(actual.tarifa_vigente);
+      const tarifaNueva = Number(datos.tarifa_nueva);
+      const porcentajeCalculado =
+        tarifaAnterior > 0
+          ? Number((((tarifaNueva - tarifaAnterior) / tarifaAnterior) * 100).toFixed(2))
+          : null;
+      const porcentaje =
+        datos.porcentaje === null || datos.porcentaje === undefined
+          ? porcentajeCalculado
+          : datos.porcentaje;
+
+      const siguiente = await contratosRepository.calcularSiguienteCiclo(
+        datos.fecha_efectiva,
+        actual.periodicidad_ajuste_meses,
+        client
+      );
+
+      try {
+        await contratosRepository.insertarAjuste(
+          {
+            contrato_id: id,
+            fecha_efectiva: datos.fecha_efectiva,
+            tarifa_anterior: tarifaAnterior,
+            tarifa_nueva: tarifaNueva,
+            porcentaje,
+            aplicado_por: req.userId,
+            nota: datos.nota,
+          },
+          client
+        );
+      } catch (error) {
+        if (error.code === '23505') {
+          throw errorHttp(409, 'Ya existe un ajuste registrado para esa fecha efectiva');
+        }
+        throw error;
+      }
+
+      await contratosRepository.actualizarCiclo(
+        id,
+        {
+          tarifa: tarifaNueva,
+          fechaProximoAjuste: siguiente,
+          usuarioId: req.userId,
+        },
+        client
+      );
+
+      const canceladas = await contratosRepository.cancelarAlertasPendientes(
+        id,
+        actual.fecha_proximo_ajuste,
+        client
+      );
+      alertasCanceladas.push(...canceladas);
+
+      resultado = {
+        tarifa_anterior: tarifaAnterior,
+        tarifa_nueva: tarifaNueva,
+        porcentaje,
+        fecha_efectiva: datos.fecha_efectiva,
+        fecha_proximo_ajuste: siguiente,
+      };
+    });
+
+    const contrato = await this.obtener(id);
+    await auditar(req, 'APLICAR_AJUSTE', null, { contrato_id: id, ...resultado });
+    return { contrato, ajuste: resultado, alertas_canceladas: alertasCanceladas.length };
+  }
+
+  async anular(id, datosEntrada, req) {
+    const datos = validar(anularContratoSchema, datosEntrada);
+
+    let alertasCanceladas = [];
+    await withTransaction(async (client) => {
+      const actual = await contratosRepository.obtenerBasicoParaActualizar(id, client);
+      if (!actual) throw errorHttp(404, 'Contrato no encontrado');
+      if (actual.estado === 'ANULADO') {
+        throw errorHttp(409, 'El contrato ya está anulado');
+      }
+
+      const anulado = await contratosRepository.anular(id, datos.motivo, req.userId, client);
+      if (!anulado) throw errorHttp(409, 'No fue posible anular el contrato');
+
+      alertasCanceladas = await contratosRepository.cancelarTodasAlertasPendientes(id, client);
+    });
+
+    const contrato = await this.obtener(id);
+    await auditar(req, 'ANULAR_CONTRATO', null, {
+      contrato_id: id,
+      motivo: datos.motivo,
+    });
+    return { contrato, alertas_canceladas: alertasCanceladas.length };
+  }
+
+  async adjuntarDocumento(id, archivo, req) {
+    if (!archivo) throw errorHttp(400, 'No se recibió el archivo PDF');
+
+    const contrato = await contratosRepository.obtenerPorId(id);
+    if (!contrato) throw errorHttp(404, 'Contrato no encontrado');
+    if (contrato.estado_contractual === 'ANULADO') {
+      throw errorHttp(409, 'No se puede adjuntar documento a un contrato anulado');
+    }
+
+    const buffer = fs.readFileSync(archivo.path);
+    const tipo = await detectarTipoReal(buffer);
+    if (tipo.mime !== 'application/pdf') {
+      throw errorHttp(422, 'El documento del contrato debe ser un PDF válido');
+    }
+
+    const tipoDocumento = await contratosRepository.tipoDocumentoContrato();
+    const documento = await documentoService.subirDocumento(
+      'CONTRATO',
+      id,
+      archivo,
+      {
+        tipo_documento_id: tipoDocumento?.id || null,
+        nombre_display: `Contrato ${contrato.codigo}`,
+        descripcion: `Documento del contrato ${contrato.codigo} - ${contrato.empresa_nombre}`,
+      },
+      req.userId,
+      req.uploadPath
+    );
+
+    await contratosRepository.actualizarDocumento(id, documento.id, req.userId);
+
+    if (contrato.documento_id && contrato.documento_id !== documento.id) {
+      try {
+        await documentoService.archivarDocumento(contrato.documento_id);
+      } catch {
+        // El documento anterior puede haberse eliminado; no bloquea el nuevo adjunto.
+      }
+    }
+
+    await auditar(req, 'EDITAR_CONTRATO', null, {
+      contrato_id: id,
+      documento_id: documento.id,
+      documento_nombre: documento.nombre_original,
+    });
+
+    return documento;
+  }
+
+  async listarUsuarios(search) {
+    return contratosRepository.listarUsuariosActivos(search);
+  }
+
+  async resumen() {
+    return contratosRepository.resumen();
+  }
+
+  async notificaciones(usuarioId) {
+    const config = await contratosRepository.obtenerConfig();
+    const roles = [...new Set([...(config.roles_destinatarios || []), ...(config.roles_escalamiento || [])])];
+    return contratosRepository.pendientesParaUsuario(usuarioId, roles);
+  }
+
+  async obtenerConfiguracion() {
+    const [config, roles] = await Promise.all([
+      contratosRepository.obtenerConfig(),
+      contratosRepository.listarRoles(),
+    ]);
+    return {
+      ...config,
+      dias_alertas: ordenarDias(config.dias_alertas || CONFIG_DEFAULT.dias_alertas),
+      dias_escalamiento: ordenarDias(config.dias_escalamiento || []),
+      roles_disponibles: roles,
+    };
+  }
+
+  async actualizarConfiguracion(datosEntrada, req) {
+    const cambios = validar(configuracionSchema, datosEntrada);
+    const actual = await contratosRepository.obtenerConfig();
+
+    const diasAlertas = ordenarDias(
+      cambios.dias_alertas ?? actual.dias_alertas ?? CONFIG_DEFAULT.dias_alertas
+    );
+    if (!diasAlertas.includes(30)) diasAlertas.push(30);
+    const diasFinales = ordenarDias(diasAlertas.filter((d) => DIAS_ALERTA_PERMITIDOS.includes(d)));
+
+    const rolesDestinatarios =
+      cambios.roles_destinatarios ?? actual.roles_destinatarios ?? [];
+    const rolesEscalamiento =
+      cambios.roles_escalamiento ?? actual.roles_escalamiento ?? CONFIG_DEFAULT.roles_escalamiento;
+
+    const solicitados = [...new Set([...rolesDestinatarios, ...rolesEscalamiento])];
+    const existentes = solicitados.length
+      ? await contratosRepository.rolesExistentes(solicitados)
+      : [];
+    const inexistentes = solicitados.filter((rol) => !existentes.includes(rol));
+    if (inexistentes.length) {
+      throw errorHttp(422, `Roles inexistentes: ${inexistentes.join(', ')}`);
+    }
+
+    const merged = {
+      dias_alertas: diasFinales,
+      dias_escalamiento: cambios.dias_escalamiento ?? actual.dias_escalamiento ?? [],
+      roles_destinatarios: rolesDestinatarios,
+      roles_escalamiento: rolesEscalamiento,
+      recordatorio_minutos:
+        cambios.recordatorio_minutos ?? actual.recordatorio_minutos ?? CONFIG_DEFAULT.recordatorio_minutos,
+      evento_dia_ajuste:
+        cambios.evento_dia_ajuste ?? actual.evento_dia_ajuste ?? CONFIG_DEFAULT.evento_dia_ajuste,
+    };
+
+    const config = await contratosRepository.actualizarConfig(merged, req.userId);
+    await auditar(req, 'ACTUALIZAR_CONFIG_ALERTAS', actual, config);
+    return config;
+  }
+
+  async exportar(filtros) {
+    const filas = await contratosRepository.listarParaExportar(filtros);
+    const workbook = new ExcelJS.Workbook();
+    const hoja = workbook.addWorksheet('Contratos');
+
+    hoja.columns = [
+      { header: 'Código', key: 'codigo', width: 18 },
+      { header: 'Empresa', key: 'empresa_nombre', width: 30 },
+      { header: 'NIT', key: 'empresa_nit', width: 18 },
+      { header: 'Objeto', key: 'objeto', width: 40 },
+      { header: 'Fecha inicio', key: 'fecha_inicio', width: 14 },
+      { header: 'Fecha fin', key: 'fecha_fin', width: 14 },
+      { header: 'Periodicidad (meses)', key: 'periodicidad_ajuste_meses', width: 16 },
+      { header: 'Próximo ajuste', key: 'fecha_proximo_ajuste', width: 16 },
+      { header: 'Días para ajuste', key: 'dias_para_ajuste', width: 14 },
+      { header: 'Tarifa vigente', key: 'tarifa_vigente', width: 16 },
+      { header: 'Moneda', key: 'moneda', width: 10 },
+      { header: 'Unidad', key: 'unidad_tarifa', width: 16 },
+      { header: 'Estado', key: 'estado', width: 14 },
+      { header: 'Responsable', key: 'responsable_principal_nombre', width: 28 },
+      { header: 'Correo responsable', key: 'responsable_principal_email', width: 30 },
+    ];
+
+    filas.forEach((fila) => {
+      const normal = normalizarContrato(fila);
+      hoja.addRow({
+        ...normal,
+        tarifa_vigente: Number(normal.tarifa_vigente),
+        dias_para_ajuste: normal.dias_para_ajuste,
+      });
+    });
+
+    hoja.getRow(1).font = { bold: true };
+    hoja.views = [{ state: 'frozen', ySplit: 1 }];
+    hoja.autoFilter = { from: 'A1', to: 'O1' };
+
+    return workbook.xlsx.writeBuffer();
+  }
+}
+
+export const contratosService = new ContratosService();

@@ -35,6 +35,7 @@ const CampaignsPage = lazy(() => import('./pages/Campaigns/CampaignsPage').then(
 const SupportPage = lazy(() => import('./pages/Support/SupportPage').then(m => ({ default: m.SupportPage })));
 const EmployeesPage = lazy(() => import('./pages/Employees/EmployeesPage').then(m => ({ default: m.EmployeesPage })));
 const EquiposPage = lazy(() => import('./pages/Equipos/EquiposPage').then(m => ({ default: m.EquiposPage })));
+const ContratosPage = lazy(() => import('./pages/Contratos/ContratosPage').then(m => ({ default: m.ContratosPage })));
 const EquipoDetailPage = lazy(() => import('./pages/Equipos/EquipoDetailPage').then(m => ({ default: m.EquipoDetailPage })));
 const HojaDeVidaPage = lazy(() => import('./pages/Equipos/HojaDeVidaPage').then(m => ({ default: m.HojaDeVidaPage })));
 const MantenimientoPage = lazy(() => import('./pages/Mantenimiento/MantenimientoPage').then(m => ({ default: m.MantenimientoPage })));
@@ -247,6 +248,7 @@ function App() {
                 <Route path="/equipos" element={<ProtectedRoute modulo="equipos" accion="ver"><EquiposPage /></ProtectedRoute>} />
                 <Route path="/equipos/:id" element={<ProtectedRoute modulo="equipos" accion="ver"><EquipoDetailPage /></ProtectedRoute>} />
                 <Route path="/equipos/:id/hoja-de-vida" element={<ProtectedRoute modulo="equipos" accion="ver"><HojaDeVidaPage /></ProtectedRoute>} />
+                <Route path="/contratos" element={<ProtectedRoute modulo="contratos" accion="ver"><ContratosPage /></ProtectedRoute>} />
                 <Route path="/turnos" element={<ProtectedRoute modulo="turnos" accion="ver"><TurnoPage /></ProtectedRoute>} />
                 <Route path="/turnos/supervisor" element={<ProtectedRoute modulo="turnos" accion="ver"><TurnoSupervisorPage /></ProtectedRoute>} />
 
