@@ -5,7 +5,9 @@ import { documentoService } from '../../services/documentoService.js';
 import { detectarTipoReal } from '../../services/fileTypeService.js';
 import { AuditLogRepository } from '../admin/auditLog.repository.js';
 import { AppError } from '../../utils/errors.js';
+import { graphCalendarService } from '../../services/graphCalendarService.js';
 import { contratosRepository } from './contratos.repository.js';
+import { contratosAlertasService, hoyBogota } from './contratos.alertas.service.js';
 import {
   validar,
   crearContratoSchema,
@@ -71,6 +73,55 @@ function validarFechas(fechaInicio, fechaFin) {
   if (fechaFin && fechaFin < fechaInicio) {
     throw errorHttp(422, 'La fecha de fin no puede ser anterior a la fecha de inicio');
   }
+}
+
+function sumarDias(fecha, dias) {
+  const base = new Date(`${fecha}T00:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + dias);
+  return base.toISOString().slice(0, 10);
+}
+
+function fechaEventoParaCiclo(tipoAlerta, ciclo) {
+  return tipoAlerta === 'DIA_AJUSTE' ? ciclo : sumarDias(ciclo, -30);
+}
+
+/**
+ * Mueve los eventos de calendario ya creados al nuevo ciclo, conservando el
+ * eventId. Si Graph falla o la nueva fecha ya pasó, cancela la alerta para
+ * que el job la recree o para que el evento se elimine.
+ */
+async function reprogramarEventosCalendario(contratoId, cicloAnterior, cicloNuevo) {
+  if (!cicloAnterior || !cicloNuevo || cicloAnterior === cicloNuevo) return 0;
+
+  const alertas = await contratosRepository.alertasCalendarioConEvento(
+    contratoId,
+    cicloAnterior
+  );
+  let movidas = 0;
+
+  for (const alerta of alertas) {
+    const nuevaFecha = fechaEventoParaCiclo(alerta.tipo_alerta, cicloNuevo);
+    if (nuevaFecha < hoyBogota()) {
+      await contratosRepository.cancelarAlerta(alerta.id);
+      continue;
+    }
+    try {
+      await graphCalendarService.actualizarEvento(alerta.graph_event_id, {
+        fecha: nuevaFecha,
+        buzon: alerta.usuario_email,
+      });
+      await contratosRepository.moverAlertaCiclo(alerta.id, {
+        ciclo: cicloNuevo,
+        fechaProgramada: nuevaFecha,
+      });
+      movidas += 1;
+    } catch {
+      // Si no se puede mover, se cancela: el job la recreará en el nuevo ciclo.
+      await contratosRepository.cancelarAlerta(alerta.id);
+    }
+  }
+
+  return movidas;
 }
 
 async function validarUsuarios(responsables, client) {
@@ -152,6 +203,9 @@ export class ContratosService {
 
     let antes = null;
     const alertasCanceladas = [];
+    let cicloAnterior = null;
+    let cicloNuevo = null;
+    let cambioCiclo = false;
 
     await withTransaction(async (client) => {
       const actual = await contratosRepository.obtenerBasicoParaActualizar(id, client);
@@ -160,6 +214,7 @@ export class ContratosService {
         throw errorHttp(409, 'No se puede editar un contrato anulado');
       }
       antes = actual;
+      cicloAnterior = actual.fecha_proximo_ajuste;
 
       const completo = {
         empresa_id: cambios.empresa_id ?? actual.empresa_id,
@@ -219,7 +274,8 @@ export class ContratosService {
         await contratosRepository.reemplazarResponsables(id, cambios.responsables, client);
       }
 
-      const cambioCiclo =
+      cicloNuevo = completo.fecha_proximo_ajuste;
+      cambioCiclo =
         completo.fecha_proximo_ajuste !== actual.fecha_proximo_ajuste ||
         completo.periodicidad_ajuste_meses !== actual.periodicidad_ajuste_meses;
       if (cambioCiclo) {
@@ -227,6 +283,15 @@ export class ContratosService {
         alertasCanceladas.push(...canceladas);
       }
     });
+
+    let eventosReprogramados = 0;
+    if (cambioCiclo) {
+      eventosReprogramados = await reprogramarEventosCalendario(
+        id,
+        cicloAnterior,
+        cicloNuevo
+      );
+    }
 
     const actualizado = await this.obtener(id);
     await auditar(req, 'EDITAR_CONTRATO', antes, {
@@ -244,18 +309,24 @@ export class ContratosService {
       });
     }
 
-    return { contrato: actualizado, alertas_canceladas: alertasCanceladas.length };
+    return {
+      contrato: actualizado,
+      alertas_canceladas: alertasCanceladas.length,
+      eventos_reprogramados: eventosReprogramados,
+    };
   }
 
   async aplicarAjuste(id, datosEntrada, req) {
     const datos = validar(aplicarAjusteSchema, datosEntrada);
 
     let resultado = null;
+    let cicloAnterior = null;
     const alertasCanceladas = [];
 
     await withTransaction(async (client) => {
       const actual = await contratosRepository.obtenerBasicoParaActualizar(id, client);
       if (!actual) throw errorHttp(404, 'Contrato no encontrado');
+      cicloAnterior = actual.fecha_proximo_ajuste;
       if (actual.estado !== 'VIGENTE') {
         throw errorHttp(409, 'Solo se puede aplicar ajuste a contratos vigentes');
       }
@@ -332,9 +403,20 @@ export class ContratosService {
       };
     });
 
+    const eventosReprogramados = await reprogramarEventosCalendario(
+      id,
+      cicloAnterior,
+      resultado.fecha_proximo_ajuste
+    );
+
     const contrato = await this.obtener(id);
     await auditar(req, 'APLICAR_AJUSTE', null, { contrato_id: id, ...resultado });
-    return { contrato, ajuste: resultado, alertas_canceladas: alertasCanceladas.length };
+    return {
+      contrato,
+      ajuste: resultado,
+      alertas_canceladas: alertasCanceladas.length,
+      eventos_reprogramados: eventosReprogramados,
+    };
   }
 
   async anular(id, datosEntrada, req) {
@@ -351,8 +433,15 @@ export class ContratosService {
       const anulado = await contratosRepository.anular(id, datos.motivo, req.userId, client);
       if (!anulado) throw errorHttp(409, 'No fue posible anular el contrato');
 
-      alertasCanceladas = await contratosRepository.cancelarTodasAlertasPendientes(id, client);
+      alertasCanceladas = await contratosRepository.cancelarAlertasDelContrato(id, client);
     });
+
+    // Borra de inmediato los eventos de calendario de las alertas canceladas.
+    try {
+      await contratosAlertasService.eliminarEventosCancelados({ dryRun: false });
+    } catch {
+      // El job los eliminará en su próxima ejecución.
+    }
 
     const contrato = await this.obtener(id);
     await auditar(req, 'ANULAR_CONTRATO', null, {

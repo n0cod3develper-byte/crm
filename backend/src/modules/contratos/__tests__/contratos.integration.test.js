@@ -203,6 +203,44 @@ cond('Contratos: ciclo de alertas', () => {
     expect(alertas.every((a) => a.estado === 'CANCELADA')).toBe(true);
   });
 
+  test('cambiar la fecha no deja eventos del ciclo anterior y conserva el correo enviado', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual,
+              to_char(CURRENT_DATE + 50, 'YYYY-MM-DD') AS nueva`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-EVENTO`, fecha.rows[0].actual);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada,
+          estado, graph_event_id)
+       VALUES ($1, $2, 'DIA_AJUSTE', 'CALENDARIO', $3, $2, 'ENVIADA',
+               'evento-de-prueba-inexistente')`,
+      [contratoId, fecha.rows[0].actual, usuarios[0].id]
+    );
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, destinatarios_email,
+          fecha_programada, estado)
+       VALUES ($1, $2, 'T-30', 'EMAIL', $3, $2, 'ENVIADA')`,
+      [contratoId, fecha.rows[0].actual, [usuarios[0].email]]
+    );
+
+    const resultado = await contratosService.actualizar(
+      contratoId,
+      { fecha_proximo_ajuste: fecha.rows[0].nueva },
+      req
+    );
+
+    const alertas = await alertasDe(contratoId);
+    const calendario = alertas.find((a) => a.canal === 'CALENDARIO');
+    const correo = alertas.find((a) => a.canal === 'EMAIL');
+
+    expect(calendario.estado).toBe('CANCELADA');
+    expect(correo.estado).toBe('ENVIADA');
+    expect(resultado.eventos_reprogramados).toBe(0);
+  });
+
   test('aplicar un ajuste registra historial y cancela las alertas del ciclo', async () => {
     const fecha = await db.query(
       `SELECT to_char(CURRENT_DATE + 10, 'YYYY-MM-DD') AS actual`

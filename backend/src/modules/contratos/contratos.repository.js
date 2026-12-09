@@ -377,6 +377,66 @@ export class ContratosRepository {
     return this.cancelarAlertasPendientes(contratoId, '1900-01-01', client);
   }
 
+  /**
+   * Cancela las alertas que ya no deben existir al anular un contrato:
+   * las pendientes de cualquier canal y los eventos de calendario ya creados.
+   * Los correos ya enviados se conservan como histórico.
+   */
+  async cancelarAlertasDelContrato(contratoId, client = null) {
+    const resultado = await ejecutar(
+      client,
+      `UPDATE contrato_alertas SET
+         estado = 'CANCELADA',
+         updated_at = NOW()
+       WHERE contrato_id = $1
+         AND (
+           estado = 'PENDIENTE'
+           OR (estado = 'ENVIADA' AND canal = 'CALENDARIO')
+         )
+       RETURNING id, canal, graph_event_id, usuario_id`,
+      [contratoId]
+    );
+    return resultado.rows;
+  }
+
+  async alertasCalendarioConEvento(contratoId, ciclo, client = null) {
+    const resultado = await ejecutar(
+      client,
+      `SELECT a.id, a.tipo_alerta, a.usuario_id, a.graph_event_id,
+              to_char(a.fecha_programada, 'YYYY-MM-DD') AS fecha_programada,
+              u.email AS usuario_email
+       FROM contrato_alertas a
+       JOIN users u ON u.id = a.usuario_id
+       WHERE a.contrato_id = $1
+         AND a.ciclo_ajuste = $2
+         AND a.canal = 'CALENDARIO'
+         AND a.estado = 'ENVIADA'
+         AND a.graph_event_id IS NOT NULL`,
+      [contratoId, ciclo]
+    );
+    return resultado.rows;
+  }
+
+  async moverAlertaCiclo(id, { ciclo, fechaProgramada }, client = null) {
+    await ejecutar(
+      client,
+      `UPDATE contrato_alertas SET
+         ciclo_ajuste = $2,
+         fecha_programada = $3,
+         updated_at = NOW()
+       WHERE id = $1`,
+      [id, ciclo, fechaProgramada]
+    );
+  }
+
+  async cancelarAlerta(id, client = null) {
+    await ejecutar(
+      client,
+      `UPDATE contrato_alertas SET estado = 'CANCELADA', updated_at = NOW() WHERE id = $1`,
+      [id]
+    );
+  }
+
   async resumen(client = null) {
     const resultado = await ejecutar(
       client,

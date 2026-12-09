@@ -91,6 +91,27 @@ export const graphCalendarService = {
     return creado;
   },
 
+  async actualizarEvento(eventId, { fecha, buzon = env.GRAPH_SENDER_MAILBOX } = {}) {
+    if (!eventId || !fecha) return false;
+    const client = await clienteGraph();
+    await client
+      .api(
+        `/users/${encodeURIComponent(buzon)}/events/${encodeURIComponent(eventId)}`
+      )
+      .patch({
+        start: {
+          dateTime: `${fecha}T00:00:00`,
+          timeZone: env.CONTRATOS_GRAPH_TIMEZONE,
+        },
+        end: {
+          dateTime: `${sumarDias(fecha, 1)}T00:00:00`,
+          timeZone: env.CONTRATOS_GRAPH_TIMEZONE,
+        },
+      });
+    logger.info('[Contratos] Evento de calendario actualizado', { id: eventId, fecha });
+    return true;
+  },
+
   async eliminarEvento(eventId, buzon = env.GRAPH_SENDER_MAILBOX) {
     if (!eventId) return false;
     const client = await clienteGraph();
