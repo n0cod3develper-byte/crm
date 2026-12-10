@@ -18,6 +18,20 @@ responsable principal.
 Los eventos por defecto siguen siendo **T-30** y **DIA_AJUSTE** (D5); el cambio
 es *quiénes* los reciben.
 
+Regla de equivalencia: **cada evento usa exactamente los mismos buzones que el
+correo de su mismo tipo**. Por eso la generación y la reconciliación calculan
+los destinatarios con el tipo del evento (`T-30` o `DIA_AJUSTE`) y no una sola
+lista compartida: si `30` está en `dias_escalamiento`, el escalamiento aparece
+en el correo y el evento T-30, pero no en el correo ni el evento del día del
+ajuste. Prueba: «cada evento de calendario usa los mismos buzones que el correo
+de su tipo».
+
+## Decisión sobre el correo del día del ajuste
+
+El 2026-12-10 se decidió **conservar** el correo `DIA_AJUSTE` (los usuarios lo
+reciben correctamente) y corregir la nota del diseño que decía que ese tipo solo
+generaba calendario. Correo y evento del día del ajuste comparten destinatarios.
+
 ## Verificación real (Graph)
 
 Script: `docs/loops/contratos/scripts/verificar-buzones-calendario.mjs`.
@@ -37,6 +51,20 @@ OK  GRAPH_DIA_AJUSTE_{sistemas,gerencia,dhenao} | start=2027-01-09, allDay=true
 LIMPIEZA eventos_borrados=6/6
 RESUMEN 8/8 OK
 ```
+
+Re-ejecución tras alinear destinatarios por tipo (2026-12-10, 13:25):
+
+```
+OK  CORREO_A_TODOS | destinatarios sistemas@, gerencia@, dhenao@
+OK  CALENDARIO_POR_BUZON | 6 filas = 3 buzones x (T-30 + DIA_AJUSTE), ENVIADA
+OK  GRAPH_T-30_{sistemas,gerencia,dhenao} | start=2026-12-10, allDay=true
+OK  GRAPH_DIA_AJUSTE_{sistemas,gerencia,dhenao} | start=2027-01-09, allDay=true
+LIMPIEZA eventos_borrados=6/6 contrato_eliminado=true config_restaurada=true
+RESUMEN 8/8 OK
+```
+
+Base local después de la verificación: `CT-0982` en `VIGENTE`, 0 alertas, 0
+contratos `TST-%`, configuración original restaurada.
 
 ## Buzones bloqueados por Exchange (pendiente de administrador)
 

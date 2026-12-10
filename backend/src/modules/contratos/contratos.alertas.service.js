@@ -176,7 +176,6 @@ async function reconciliarCalendarioContrato(contrato, config, { dryRun = false 
   if (!ciclo || diferenciaDias(ciclo) < 0) return resumen;
 
   const hoy = hoyBogota();
-  const { usuarios } = await destinatariosDeAlerta(contrato.id, 'T-30', config);
   const deseadas = new Map();
   const fechaTreinta = sumarDias(ciclo, -30);
   const tipos = [];
@@ -184,6 +183,9 @@ async function reconciliarCalendarioContrato(contrato, config, { dryRun = false 
   if (config.evento_dia_ajuste) tipos.push(['DIA_AJUSTE', ciclo]);
 
   for (const [tipo, fecha] of tipos) {
+    // Cada evento usa los mismos destinatarios que el correo de su tipo: el
+    // escalamiento de un día concreto no se traslada al resto de eventos.
+    const { usuarios } = await destinatariosDeAlerta(contrato.id, tipo, config);
     for (const usuario of usuarios) {
       deseadas.set(`${usuario.id}|${tipo}`, {
         usuario_id: usuario.id,
@@ -495,16 +497,17 @@ export class ContratosAlertasService {
 
       if (diferencia < 0) continue;
 
-      // Los eventos van a cada buzón que recibe la alerta: responsables del
-      // contrato más los usuarios de los roles seleccionados en configuración.
-      const { usuarios: destinatariosCalendario } = await destinatariosDeAlerta(
-        contrato.id,
-        'T-30',
-        config
-      );
+      // Cada evento va a los mismos buzones que el correo de su tipo:
+      // responsables del contrato y usuarios de los roles destinatarios, más
+      // los roles de escalamiento en los días configurados para escalar.
       const fechaTreinta = sumarDias(ciclo, -30);
       if (fechaTreinta >= hoyBogota()) {
-        for (const usuario of destinatariosCalendario) {
+        const { usuarios: destinatariosTreinta } = await destinatariosDeAlerta(
+          contrato.id,
+          'T-30',
+          config
+        );
+        for (const usuario of destinatariosTreinta) {
           const creada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,
@@ -518,7 +521,12 @@ export class ContratosAlertasService {
       }
 
       if (config.evento_dia_ajuste) {
-        for (const usuario of destinatariosCalendario) {
+        const { usuarios: destinatariosDiaAjuste } = await destinatariosDeAlerta(
+          contrato.id,
+          'DIA_AJUSTE',
+          config
+        );
+        for (const usuario of destinatariosDiaAjuste) {
           const creada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,

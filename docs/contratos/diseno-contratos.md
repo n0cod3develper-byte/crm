@@ -32,7 +32,7 @@ El Gate 0 fue aprobado sin respuestas explícitas a D1–D9. Se adoptan las reco
 | D2 | `fecha_fin` opcional (contrato indefinido permitido), con alerta de vencimiento propia. |
 | D3 | 30 días obligatorio; 60 y 15 configurables en `contratos_config` (no hardcodeados). Se agrega además el tipo `VENCIDO`. |
 | D4 | Destinatarios: responsables del contrato (principal/copia) + usuarios activos de los roles globales configurados. Solo usuarios con correo reciben alertas; el calendario requiere buzón M365 dentro de la política. |
-| D5 | Evento de día completo en la fecha de la alerta T-30 y evento adicional el día del ajuste (`evento_dia_ajuste = true` por defecto). |
+| D5 | Evento de día completo en la fecha de la alerta T-30 y evento adicional el día del ajuste (`evento_dia_ajuste = true` por defecto). Cada evento se crea en el buzón de cada destinatario del correo de ese mismo tipo. |
 | D6 | Tarifa vigente + historial `contrato_ajustes` (anterior, nueva, %, fecha efectiva, quién, nota). |
 | D7 | `documento_url` con enlace al documento existente. No se crea almacenamiento nuevo ni se amplía `documentos.entidad_tipo` en v1. |
 | D8 | Carga inicial por importación Excel con validación y vista previa; no se insertan datos a mano. |
@@ -424,7 +424,7 @@ for contrato of contratos:
 - Se usa `>=` en la comparación para recuperar días perdidos por caída/despliegue.
 - Pre-alertas (`T-*`) no se envían después de la fecha de ajuste; si el contrato ya venció, solo `VENCIDO`.
 - `VENCIDO` se envía una vez por ciclo.
-- `DIA_AJUSTE` solo genera canal calendario (no correo), según D5.
+- `DIA_AJUSTE` genera correo y evento de calendario: el correo del día del ajuste se conserva (decisión de producto del 2026-12-10) y ambos canales comparten los mismos buzones destinatarios.
 
 ### 6.3 DRY_RUN
 

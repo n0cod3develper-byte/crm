@@ -495,6 +495,72 @@ cond('Contratos: datos y ciclo (L3)', () => {
     }
   });
 
+  test('cada evento de calendario usa los mismos buzones que el correo de su tipo', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 45, 'YYYY-MM-DD') AS actual`
+    );
+    const rol = (
+      await db.query(
+        `SELECT r.slug
+         FROM roles r
+         JOIN users u ON u.rol_id = r.id
+         WHERE r.activo = TRUE
+           AND COALESCE(u.is_active, TRUE) = TRUE
+           AND u.email IS NOT NULL
+         GROUP BY r.slug
+         ORDER BY COUNT(*) DESC, r.slug
+         LIMIT 1`
+      )
+    ).rows[0]?.slug;
+    if (!rol) return;
+
+    const usuariosRol = (
+      await db.query(
+        `SELECT u.id
+         FROM users u
+         JOIN roles r ON r.id = u.rol_id
+         WHERE r.slug = $1
+           AND COALESCE(u.is_active, TRUE) = TRUE
+           AND u.email IS NOT NULL`,
+        [rol]
+      )
+    ).rows.map((fila) => fila.id);
+
+    const original = await contratosRepository.obtenerConfig();
+    await contratosRepository.actualizarConfig(
+      {
+        ...original,
+        dias_escalamiento: [30],
+        roles_destinatarios: [],
+        roles_escalamiento: [rol],
+      },
+      null
+    );
+
+    try {
+      const contratoId = await crearContrato(`${PREFIJO}-CANALCAL`, fecha.rows[0].actual);
+      await contratosAlertasService.reconciliarCalendario({ contratoIds: [contratoId] });
+
+      const calendario = (await alertasDe(contratoId)).filter(
+        (alerta) => alerta.canal === 'CALENDARIO' && alerta.estado === 'PENDIENTE'
+      );
+      const idsDe = (tipo) =>
+        new Set(
+          calendario
+            .filter((alerta) => alerta.tipo_alerta === tipo)
+            .map((alerta) => alerta.usuario_id)
+        );
+
+      // El correo T-30 escala (30 está en dias_escalamiento): su evento incluye
+      // al rol de escalamiento. El correo del día del ajuste no escala: su
+      // evento solo va a los responsables.
+      expect(idsDe('T-30')).toEqual(new Set([usuarios[0].id, ...usuariosRol]));
+      expect(idsDe('DIA_AJUSTE')).toEqual(new Set([usuarios[0].id]));
+    } finally {
+      await contratosRepository.actualizarConfig(original, null);
+    }
+  });
+
   test('guarda y actualiza el criterio de ajuste', async () => {
     const fecha = await db.query(
       `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`
