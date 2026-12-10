@@ -5,6 +5,7 @@ import { documentoService } from '../../services/documentoService.js';
 import { detectarTipoReal } from '../../services/fileTypeService.js';
 import { AuditLogRepository } from '../admin/auditLog.repository.js';
 import { AppError } from '../../utils/errors.js';
+import { logger } from '../../utils/logger.js';
 import { graphCalendarService } from '../../services/graphCalendarService.js';
 import { contratosRepository } from './contratos.repository.js';
 import { contratosAlertasService, hoyBogota } from './contratos.alertas.service.js';
@@ -587,6 +588,20 @@ export class ContratosService {
 
     const config = await contratosRepository.actualizarConfig(merged, req.userId);
     await auditar(req, 'ACTUALIZAR_CONFIG_ALERTAS', actual, config);
+
+    // Los roles seleccionados cambian los buzones que reciben las alertas:
+    // se crean/retiran los eventos del ciclo en curso sin esperar al job.
+    try {
+      const calendario = await contratosAlertasService.reconciliarCalendario();
+      logger.info('[Contratos] Calendario reconciliado tras cambiar la configuración', {
+        ...calendario,
+      });
+    } catch (error) {
+      logger.warn('[Contratos] No se pudo reconciliar el calendario tras la configuración', {
+        error: error.message,
+      });
+    }
+
     return config;
   }
 

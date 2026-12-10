@@ -885,6 +885,21 @@ export class ContratosRepository {
     return resultado.rows;
   }
 
+  async alertasCalendarioDelCiclo(contratoId, ciclo, client = null) {
+    const resultado = await ejecutar(
+      client,
+      `SELECT id, tipo_alerta, usuario_id, estado, graph_event_id, evento_borrado_at,
+              to_char(fecha_programada, 'YYYY-MM-DD') AS fecha_programada
+       FROM contrato_alertas
+       WHERE contrato_id = $1
+         AND ciclo_ajuste = $2
+         AND canal = 'CALENDARIO'
+       ORDER BY id`,
+      [contratoId, ciclo]
+    );
+    return resultado.rows;
+  }
+
   async alertasDeContratoYCiclo(contratoId, ciclo, client = null) {
     const resultado = await ejecutar(
       client,

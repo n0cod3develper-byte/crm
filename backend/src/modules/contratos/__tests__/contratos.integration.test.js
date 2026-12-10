@@ -434,6 +434,67 @@ cond('Contratos: datos y ciclo (L3)', () => {
     expect(correo.destinatarios_email).toContain(usuarios[1].email);
   });
 
+  test('los eventos de calendario cubren responsables y roles seleccionados', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 45, 'YYYY-MM-DD') AS actual`
+    );
+    const rol = (
+      await db.query(
+        `SELECT r.slug
+         FROM roles r
+         JOIN users u ON u.rol_id = r.id
+         WHERE r.activo = TRUE
+           AND COALESCE(u.is_active, TRUE) = TRUE
+           AND u.email IS NOT NULL
+         GROUP BY r.slug
+         ORDER BY COUNT(*) DESC, r.slug
+         LIMIT 1`
+      )
+    ).rows[0]?.slug;
+    if (!rol) return;
+
+    const usuariosRol = (
+      await db.query(
+        `SELECT u.id
+         FROM users u
+         JOIN roles r ON r.id = u.rol_id
+         WHERE r.slug = $1
+           AND COALESCE(u.is_active, TRUE) = TRUE
+           AND u.email IS NOT NULL`,
+        [rol]
+      )
+    ).rows.map((fila) => fila.id);
+
+    const original = await contratosRepository.obtenerConfig();
+    await contratosRepository.actualizarConfig(
+      {
+        ...original,
+        roles_destinatarios: [rol],
+        roles_escalamiento: original.roles_escalamiento,
+      },
+      null
+    );
+
+    try {
+      const contratoId = await crearContrato(`${PREFIJO}-ROLCAL`, fecha.rows[0].actual);
+      await contratosAlertasService.reconciliarCalendario({
+        contratoIds: [contratoId],
+      });
+
+      const calendario = (await alertasDe(contratoId)).filter(
+        (alerta) => alerta.canal === 'CALENDARIO' && alerta.estado === 'PENDIENTE'
+      );
+      const ids = new Set(calendario.map((alerta) => alerta.usuario_id));
+
+      expect(ids.has(usuarios[0].id)).toBe(true);
+      for (const usuarioId of usuariosRol) {
+        expect(ids.has(usuarioId)).toBe(true);
+      }
+    } finally {
+      await contratosRepository.actualizarConfig(original, null);
+    }
+  });
+
   test('guarda y actualiza el criterio de ajuste', async () => {
     const fecha = await db.query(
       `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`
@@ -592,7 +653,17 @@ cond('Contratos: DRY RUN y errores de Graph', () => {
 
     expect(noAuth.codigo).toBe('401');
     expect(noAuth.mensaje).toMatch(/autenticación/i);
+    const inexistente = normalizarErrorCalendario({
+      statusCode: 404,
+      code: 'ErrorInvalidUser',
+      message: 'invalid user',
+    });
+
     expect(prohibido.codigo).toBe('403');
     expect(prohibido.mensaje).toMatch(/política de acceso/i);
+    expect(prohibido.reintentable).toBe(true);
+    expect(inexistente.codigo).toBe('404');
+    expect(inexistente.reintentable).toBe(false);
+    expect(inexistente.mensaje).toMatch(/no existe/i);
   });
 });

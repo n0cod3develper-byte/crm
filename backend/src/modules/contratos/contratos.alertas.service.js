@@ -90,23 +90,39 @@ export function normalizarErrorCalendario(error) {
     error.code === 'InvalidAuthenticationToken' ||
     error.code === 'Unauthorized';
   const accesoDenegado = statusCode === 403 || error.code === 'ErrorAccessDenied';
+  const buzonInexistente = statusCode === 404 || error.code === 'ErrorInvalidUser';
   const codigo = String(
     statusCode || (noAutorizado ? 401 : accesoDenegado ? 403 : error.code) || 'GRAPH_ERROR'
   ).slice(0, 50);
 
   return {
     codigo,
+    // Un buzón fuera de la política (403) sí puede habilitarse más adelante;
+    // una dirección inexistente en el tenant (404) no se arregla reintentando.
+    reintentable: !buzonInexistente,
     mensaje: noAutorizado
       ? 'Graph rechazó la autenticación (401). Verifique tenant, client id y secreto; la alerta se reintentará.'
       : accesoDenegado
         ? 'Calendario no habilitado para este buzón. Un administrador debe incluir el buzón en la política de acceso de Graph.'
-        : String(error.message || 'Error creando evento de calendario').slice(0, 1000),
+        : buzonInexistente
+          ? 'El buzón no existe en el tenant de Microsoft 365. Corrija el correo del destinatario; no se reintentará.'
+          : String(error.message || 'Error creando evento de calendario').slice(0, 1000),
   };
 }
 
 async function destinatariosDeAlerta(contratoId, tipoAlerta, config) {
   const responsables = await contratosRepository.responsablesActivos(contratoId);
-  const emails = responsables.map((r) => r.email).filter(Boolean);
+  const usuarios = [];
+
+  responsables.forEach((responsable) => {
+    if (responsable.usuario_id && responsable.email) {
+      usuarios.push({
+        id: responsable.usuario_id,
+        email: responsable.email,
+        nombre: responsable.nombre,
+      });
+    }
+  });
 
   const diasEscalamiento = config.dias_escalamiento || [];
   const diaTipo = diasDesdeTipo(tipoAlerta);
@@ -121,15 +137,117 @@ async function destinatariosDeAlerta(contratoId, tipoAlerta, config) {
   const rolesUnicos = [...new Set(roles)];
 
   if (rolesUnicos.length) {
-    const usuarios = await contratosRepository.usuariosPorRoles(rolesUnicos);
-    usuarios.forEach((usuario) => emails.push(usuario.email));
+    const porRol = await contratosRepository.usuariosPorRoles(rolesUnicos);
+    porRol.forEach((usuario) => {
+      if (usuario.id && usuario.email) {
+        usuarios.push({ id: usuario.id, email: usuario.email, nombre: usuario.full_name });
+      }
+    });
+  }
+
+  // Un usuario puede ser responsable y pertenecer a un rol seleccionado: el
+  // evento de calendario se crea una sola vez por usuario y tipo de alerta.
+  const unicos = [];
+  const vistos = new Set();
+  for (const usuario of usuarios) {
+    if (vistos.has(usuario.id)) continue;
+    vistos.add(usuario.id);
+    unicos.push(usuario);
   }
 
   return {
     responsables,
-    emails: [...new Set(emails.filter(Boolean))],
+    usuarios: unicos,
+    emails: unicos.map((usuario) => usuario.email),
     escalar,
   };
+}
+
+/**
+ * Deja los eventos de calendario del ciclo alineados con los buzones que
+ * reciben las alertas del contrato: responsables activos + usuarios de los
+ * roles configurados (`roles_destinatarios`). Crea los que faltan, reactiva
+ * los cancelados que vuelven a ser necesarios y cancela los de usuarios que
+ * dejaron de ser destinatarios.
+ */
+async function reconciliarCalendarioContrato(contrato, config, { dryRun = false } = {}) {
+  const resumen = { creadas: 0, canceladas: 0, reactivadas: 0 };
+  const ciclo = fechaISO(contrato.fecha_proximo_ajuste);
+  if (!ciclo || diferenciaDias(ciclo) < 0) return resumen;
+
+  const hoy = hoyBogota();
+  const { usuarios } = await destinatariosDeAlerta(contrato.id, 'T-30', config);
+  const deseadas = new Map();
+  const fechaTreinta = sumarDias(ciclo, -30);
+  const tipos = [];
+  if (fechaTreinta >= hoy) tipos.push(['T-30', fechaTreinta]);
+  if (config.evento_dia_ajuste) tipos.push(['DIA_AJUSTE', ciclo]);
+
+  for (const [tipo, fecha] of tipos) {
+    for (const usuario of usuarios) {
+      deseadas.set(`${usuario.id}|${tipo}`, {
+        usuario_id: usuario.id,
+        tipo,
+        fecha,
+      });
+    }
+  }
+
+  const existentes = await contratosRepository.alertasCalendarioDelCiclo(contrato.id, ciclo);
+  const vigentes = new Set();
+
+  for (const alerta of existentes) {
+    if (alerta.estado === 'CANCELADA') continue;
+    const clave = `${alerta.usuario_id}|${alerta.tipo_alerta}`;
+    if (deseadas.has(clave)) {
+      vigentes.add(clave);
+      continue;
+    }
+    if (!dryRun) await contratosRepository.cancelarAlerta(alerta.id);
+    resumen.canceladas += 1;
+  }
+
+  for (const [clave, deseada] of deseadas) {
+    if (vigentes.has(clave)) continue;
+    const cancelada = existentes.find(
+      (alerta) =>
+        alerta.estado === 'CANCELADA' &&
+        `${alerta.usuario_id}|${alerta.tipo_alerta}` === clave
+    );
+
+    if (dryRun) {
+      if (cancelada) resumen.reactivadas += 1;
+      else resumen.creadas += 1;
+      continue;
+    }
+
+    if (cancelada) {
+      // El índice único impide insertar otra fila: se revive la existente.
+      // Si el evento ya se había borrado en Graph se limpia el id para
+      // que el job lo vuelva a crear; si sigue existiendo queda ENVIADA.
+      const eventoExiste = Boolean(cancelada.graph_event_id && !cancelada.evento_borrado_at);
+      await contratosRepository.actualizarAlerta(cancelada.id, {
+        estado: eventoExiste ? 'ENVIADA' : 'PENDIENTE',
+        fecha_programada: deseada.fecha,
+        ...(eventoExiste ? {} : { graph_event_id: null }),
+        evento_borrado_at: null,
+      });
+      resumen.reactivadas += 1;
+      continue;
+    }
+
+    const creada = await contratosRepository.registrarAlerta({
+      contrato_id: contrato.id,
+      ciclo_ajuste: ciclo,
+      tipo_alerta: deseada.tipo,
+      canal: 'CALENDARIO',
+      usuario_id: deseada.usuario_id,
+      fecha_programada: deseada.fecha,
+    });
+    if (creada) resumen.creadas += 1;
+  }
+
+  return resumen;
 }
 
 async function procesarEmail(alerta, { dryRun = false } = {}) {
@@ -301,7 +419,7 @@ async function procesarCalendario(alerta, { dryRun = false } = {}) {
 
     await contratosRepository.actualizarAlerta(alerta.id, {
       estado: 'ERROR',
-      reintentable: true,
+      reintentable: normalizado.reintentable,
       intentos: Number(alerta.intentos || 0) + 1,
       ultimo_error: normalizado.mensaje,
       ultimo_error_codigo: normalizado.codigo,
@@ -377,16 +495,22 @@ export class ContratosAlertasService {
 
       if (diferencia < 0) continue;
 
-      const responsables = await contratosRepository.responsablesActivos(contrato.id);
+      // Los eventos van a cada buzón que recibe la alerta: responsables del
+      // contrato más los usuarios de los roles seleccionados en configuración.
+      const { usuarios: destinatariosCalendario } = await destinatariosDeAlerta(
+        contrato.id,
+        'T-30',
+        config
+      );
       const fechaTreinta = sumarDias(ciclo, -30);
       if (fechaTreinta >= hoyBogota()) {
-        for (const responsable of responsables) {
+        for (const usuario of destinatariosCalendario) {
           const creada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,
             tipo_alerta: 'T-30',
             canal: 'CALENDARIO',
-            usuario_id: responsable.usuario_id,
+            usuario_id: usuario.id,
             fecha_programada: fechaTreinta,
           });
           if (creada) resumen.calendarios += 1;
@@ -394,13 +518,13 @@ export class ContratosAlertasService {
       }
 
       if (config.evento_dia_ajuste) {
-        for (const responsable of responsables) {
+        for (const usuario of destinatariosCalendario) {
           const creada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,
             tipo_alerta: 'DIA_AJUSTE',
             canal: 'CALENDARIO',
-            usuario_id: responsable.usuario_id,
+            usuario_id: usuario.id,
             fecha_programada: ciclo,
           });
           if (creada) resumen.calendarios += 1;
@@ -431,10 +555,6 @@ export class ContratosAlertasService {
     const agregados = actuales.filter((id) => !anteriores.includes(id));
     const config = await contratosRepository.obtenerConfig();
 
-    if (removidos.length) {
-      await contratosRepository.cancelarCalendarioDeUsuarios(contratoId, ciclo, removidos);
-    }
-
     // Los correos son una sola fila por contrato/ciclo/tipo: se actualiza la
     // lista de destinatarios de los que aún no se han enviado.
     const emailsPendientes = await contratosRepository.alertasEmailPendientesCiclo(
@@ -450,38 +570,12 @@ export class ContratosAlertasService {
       }
     }
 
-    let calendariosCreados = 0;
-    if (agregados.length) {
-      const usuarios = await contratosRepository.usuariosPorIds(agregados);
-      const fechaTreinta = sumarDias(ciclo, -30);
-      for (const usuario of usuarios) {
-        if (fechaTreinta >= hoyBogota()) {
-          const creada = await contratosRepository.registrarAlerta({
-            contrato_id: contratoId,
-            ciclo_ajuste: ciclo,
-            tipo_alerta: 'T-30',
-            canal: 'CALENDARIO',
-            usuario_id: usuario.id,
-            fecha_programada: fechaTreinta,
-          });
-          if (creada) calendariosCreados += 1;
-        }
-        if (config.evento_dia_ajuste) {
-          const creada = await contratosRepository.registrarAlerta({
-            contrato_id: contratoId,
-            ciclo_ajuste: ciclo,
-            tipo_alerta: 'DIA_AJUSTE',
-            canal: 'CALENDARIO',
-            usuario_id: usuario.id,
-            fecha_programada: ciclo,
-          });
-          if (creada) calendariosCreados += 1;
-        }
-      }
-    }
+    // Reconciliar con los buzones completos (responsables + roles) cubre
+    // retirados, agregados y usuarios que son destinatarios por rol.
+    const calendario = await reconciliarCalendarioContrato(contrato, config);
 
     let eventosEliminados = 0;
-    if (removidos.length) {
+    if (calendario.canceladas) {
       try {
         const resultado = await this.eliminarEventosCancelados({ dryRun: false });
         eventosEliminados = resultado.eliminadas;
@@ -493,9 +587,40 @@ export class ContratosAlertasService {
     return {
       removidos: removidos.length,
       agregados: agregados.length,
-      calendarios_creados: calendariosCreados,
+      calendarios_creados: calendario.creadas + calendario.reactivadas,
       eventos_eliminados: eventosEliminados,
     };
+  }
+
+  /**
+   * Alinea los eventos de calendario de todos los contratos vigentes con los
+   * buzones configurados. Se usa al guardar la configuración de alertas y
+   * puede limitarse a unos contratos concretos.
+   */
+  async reconciliarCalendario({ dryRun = false, contratoIds = null } = {}) {
+    const config = await contratosRepository.obtenerConfig();
+    const contratos = await contratosRepository.contratosParaAlertas();
+    const filtro = contratoIds ? new Set(contratoIds) : null;
+    const resumen = { contratos: 0, creadas: 0, canceladas: 0, reactivadas: 0 };
+
+    for (const contrato of contratos) {
+      if (filtro && !filtro.has(contrato.id)) continue;
+      resumen.contratos += 1;
+      const parcial = await reconciliarCalendarioContrato(contrato, config, { dryRun });
+      resumen.creadas += parcial.creadas;
+      resumen.canceladas += parcial.canceladas;
+      resumen.reactivadas += parcial.reactivadas;
+    }
+
+    if (!dryRun && resumen.canceladas) {
+      try {
+        await this.eliminarEventosCancelados({ dryRun: false });
+      } catch {
+        // El job de limpieza los borrará en su próxima ejecución.
+      }
+    }
+
+    return resumen;
   }
 
   async enviarPendientes({ dryRun = false, limite = 200 } = {}) {
