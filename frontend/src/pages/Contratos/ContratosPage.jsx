@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import {
@@ -26,8 +27,9 @@ const PAGE_SIZE = 25;
 export function ContratosPage() {
   const qc = useQueryClient();
   const { puede, esAdmin } = usePermissions();
+  const [searchParams] = useSearchParams();
 
-  const [search, setSearch] = React.useState('');
+  const [search, setSearch] = React.useState(() => searchParams.get('search') || '');
   const [estado, setEstado] = React.useState('');
   const [page, setPage] = React.useState(1);
   const [nuevoAbierto, setNuevoAbierto] = React.useState(false);
@@ -36,6 +38,15 @@ export function ContratosPage() {
   const [configAbierto, setConfigAbierto] = React.useState(false);
   const [importAbierto, setImportAbierto] = React.useState(false);
   const [exportando, setExportando] = React.useState(false);
+
+  // Permite abrir el listado filtrado desde la búsqueda global o la campana.
+  React.useEffect(() => {
+    const desdeUrl = searchParams.get('search');
+    if (desdeUrl !== null) {
+      setSearch(desdeUrl);
+      setPage(1);
+    }
+  }, [searchParams]);
 
   const { data, isLoading } = useQuery({
     queryKey: ['contratos', search, estado, page],

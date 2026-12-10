@@ -1,11 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Search, Bell, AlertTriangle, Building2, FileText, Wrench, Package, Users, UserCheck, Truck, Loader2 } from 'lucide-react';
+import { Search, Bell, AlertTriangle, Building2, FileText, FileSignature, Wrench, Package, Users, UserCheck, Truck, Loader2 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSidebarStore } from '../../stores/sidebarStore';
 import { useViewportType } from '../../hooks/useMediaQuery';
+import { usePermissions } from '../../contexts/PermissionsContext';
 
 // ─── Iconos por módulo ──────────────────────────────────────
 const MODULE_ICONS = {
@@ -16,6 +17,7 @@ const MODULE_ICONS = {
   contactos: Users,
   empleados: UserCheck,
   proveedores: Truck,
+  contratos: FileSignature,
 };
 
 const MODULE_LABELS = {
@@ -26,6 +28,7 @@ const MODULE_LABELS = {
   contactos: 'Contactos',
   empleados: 'Empleados',
   proveedores: 'Proveedores',
+  contratos: 'Contratos',
 };
 
 const MODULE_ROUTES = {
@@ -36,6 +39,7 @@ const MODULE_ROUTES = {
   contactos: (item) => `/contacts?search=${encodeURIComponent(item.nombre || '')}`,
   empleados: (item) => `/employees?search=${encodeURIComponent(item.nombre || '')}`,
   proveedores: (item) => `/proveedores/${item.id}`,
+  contratos: (item) => `/contratos?search=${encodeURIComponent(item.codigo || '')}`,
 };
 
 // ─── Componentes del dropdown ───────────────────────────────
@@ -61,6 +65,7 @@ function SearchResultItem({ onClick, children }) {
 
 export function Topbar({ title, subtitle, rightContent }) {
   const { user } = useAuth();
+  const { puede } = usePermissions();
   const navigate = useNavigate();
   const { expanded, mobileOpen, toggleExpanded, toggleMobile } = useSidebarStore();
   const { isMobile, isDrawerMode } = useViewportType();
@@ -85,6 +90,19 @@ export function Topbar({ title, subtitle, rightContent }) {
     },
     refetchInterval: 60000
   });
+
+  const { data: contratosNotificaciones } = useQuery({
+    queryKey: ['contratos-notificaciones'],
+    queryFn: async () => {
+      const { data } = await api.get('/contratos/notificaciones');
+      return data.data || [];
+    },
+    enabled: puede('contratos', 'ver'),
+    refetchInterval: 60000
+  });
+
+  const totalNotificaciones =
+    (notifications?.length || 0) + (contratosNotificaciones?.length || 0);
 
   // ─── Búsqueda con debounce ────────────────────────────────
   const handleSearchChange = useCallback((e) => {
@@ -298,6 +316,16 @@ export function Topbar({ title, subtitle, rightContent }) {
                       ))}
                     </SearchSection>
                   )}
+                  {searchResults.contratos?.length > 0 && (
+                    <SearchSection title="Contratos" icon={<FileSignature size={14} />}>
+                      {searchResults.contratos.map(item => (
+                        <SearchResultItem key={item.id} onClick={() => handleResultClick('contratos', item)}>
+                          <span className="search-result-name">{item.codigo}</span>
+                          <span className="search-result-detail">{item.empresa}</span>
+                        </SearchResultItem>
+                      ))}
+                    </SearchSection>
+                  )}
                   {searchResults.proveedores?.length > 0 && (
                     <SearchSection title="Proveedores" icon={<Truck size={14} />}>
                       {searchResults.proveedores.map(item => (
@@ -334,7 +362,7 @@ export function Topbar({ title, subtitle, rightContent }) {
             onClick={() => setShowNotifications(!showNotifications)}
           >
             <Bell size={18} />
-            {notifications && notifications.length > 0 && (
+            {totalNotificaciones > 0 && (
               <span className="header__notif-dot" style={{
                 position: 'absolute', top: '4px', right: '4px', width: '8px', height: '8px',
                 background: '#ef4444', borderRadius: '50%'
@@ -351,19 +379,20 @@ export function Topbar({ title, subtitle, rightContent }) {
             }}>
               <div style={{ padding: '1rem', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 600, color: 'var(--text-primary)' }}>Notificaciones</h3>
-                {notifications && notifications.length > 0 && (
+                {totalNotificaciones > 0 && (
                   <span style={{ fontSize: '11px', background: '#fee2e2', color: '#ef4444', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>
-                    {notifications.length} nuevas
+                    {totalNotificaciones} nuevas
                   </span>
                 )}
               </div>
               <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                {!notifications || notifications.length === 0 ? (
+                {totalNotificaciones === 0 ? (
                   <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px' }}>
-                    No tienes tareas por vencer pronto.
+                    No tienes tareas ni contratos por vencer pronto.
                   </div>
                 ) : (
-                  notifications.map(notif => (
+                  <>
+                  {(notifications || []).map(notif => (
                     <div key={notif.id} style={{ 
                       padding: '0.75rem 1rem', borderBottom: '1px solid var(--border-color)', cursor: 'pointer',
                       display: 'flex', gap: '0.75rem', alignItems: 'flex-start', background: 'var(--bg-elevated)', transition: 'background 0.2s'
@@ -383,7 +412,33 @@ export function Topbar({ title, subtitle, rightContent }) {
                         </p>
                       </div>
                     </div>
-                  ))
+                  ))}
+                  {(contratosNotificaciones || []).map(notif => (
+                    <div key={`contrato-${notif.id}`} style={{
+                      padding: '0.75rem 1rem', borderBottom: '1px solid var(--border-color)', cursor: 'pointer',
+                      display: 'flex', gap: '0.75rem', alignItems: 'flex-start', background: 'var(--bg-elevated)', transition: 'background 0.2s'
+                    }}
+                    onClick={() => { setShowNotifications(false); navigate(`/contratos?search=${encodeURIComponent(notif.codigo)}`); }}
+                    >
+                      <FileSignature size={16} color="#1e3a5f" style={{ flexShrink: 0, marginTop: '2px' }} />
+                      <div style={{ flex: 1, overflow: 'hidden' }}>
+                        <p style={{ margin: '0 0 4px 0', fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                          Contrato {notif.codigo}
+                        </p>
+                        <p style={{ margin: '0 0 4px 0', fontSize: '12px', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {notif.empresa_nombre}
+                        </p>
+                        <p style={{ margin: 0, fontSize: '11px', color: notif.dias_para_ajuste < 0 ? '#b91c1c' : '#b45309', fontWeight: 600 }}>
+                          {notif.dias_para_ajuste < 0
+                            ? `Ajuste vencido el ${notif.fecha_proximo_ajuste}`
+                            : notif.dias_para_ajuste === 0
+                              ? 'Ajuste de tarifa hoy'
+                              : `Ajuste en ${notif.dias_para_ajuste} días (${notif.fecha_proximo_ajuste})`}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                  </>
                 )}
               </div>
             </div>

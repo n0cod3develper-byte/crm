@@ -52,6 +52,22 @@ export function tipoAlertaDesdeDias(dias) {
   return `T-${dias}`;
 }
 
+/**
+ * Tipo de alerta de preaviso para una diferencia en días.
+ * El día del ajuste (0) es una alerta propia (`DIA_AJUSTE`): usar `T-7`
+ * chocaba con el correo T-7 ya enviado en el mismo ciclo y el INSERT
+ * (ON CONFLICT DO NOTHING) no generaba correo el día del ajuste.
+ */
+export function tipoParaDiferencia(dias, configurados = DIAS_ALERTA_PERMITIDOS) {
+  if (dias < 0) return 'VENCIDO';
+  if (dias === 0) return 'DIA_AJUSTE';
+  const candidatos = [...new Set(configurados)]
+    .filter((dia) => Number(dia) >= dias)
+    .sort((a, b) => Number(a) - Number(b));
+  if (!candidatos.length) return null;
+  return `T-${candidatos[0]}`;
+}
+
 export function diasDesdeTipo(tipo) {
   const match = /^T-(\d+)$/.exec(tipo || '');
   return match ? Number(match[1]) : null;

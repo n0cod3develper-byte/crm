@@ -9,7 +9,7 @@ import { graphCalendarService } from '../../services/graphCalendarService.js';
 import { AuditLogRepository } from '../admin/auditLog.repository.js';
 import { AppError } from '../../utils/errors.js';
 import { contratosRepository } from './contratos.repository.js';
-import { diasDesdeTipo } from './contratos.constants.js';
+import { diasDesdeTipo, tipoParaDiferencia } from './contratos.constants.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -75,13 +75,6 @@ function formatearTarifa(valor) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(numero);
-}
-
-function tipoParaDiferencia(dias, configurados) {
-  if (dias < 0) return 'VENCIDO';
-  const candidatos = configurados.filter((dia) => dia >= dias).sort((a, b) => a - b);
-  if (!candidatos.length) return null;
-  return `T-${candidatos[0]}`;
 }
 
 function enmascararEmail(email) {
@@ -184,6 +177,7 @@ async function procesarEmail(alerta, { dryRun = false } = {}) {
     etiqueta_alerta: ETIQUETAS[alerta.tipo_alerta] || 'Alerta de contrato',
     tipo_alerta: alerta.tipo_alerta,
     dias_para_ajuste: Math.max(0, dias),
+    es_dia_ajuste: dias === 0,
     es_vencido: alerta.tipo_alerta === 'VENCIDO' || dias < 0,
     es_escalamiento: escalar,
     moneda: contrato.moneda,

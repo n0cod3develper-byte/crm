@@ -7,18 +7,19 @@ import {
   buscarContactos,
   buscarEmpleados,
   buscarProveedores,
+  buscarContratos,
   registrarBusquedaAnomala 
 } from './busquedaGlobal.repository.js';
 import { logger } from '../../utils/logger.js';
 
 const EMPTY_RESULT = { 
   empresas: [], remisiones: [], ordenes_trabajo: [], productos: [],
-  contactos: [], empleados: [], proveedores: [] 
+  contactos: [], empleados: [], proveedores: [], contratos: [] 
 };
 
 /**
  * GET /api/v1/busqueda-global?q=texto
- * Búsqueda global en Empresas, Remisiones, OTs, Productos, Contactos, Empleados y Proveedores
+ * Búsqueda global en Empresas, Remisiones, OTs, Productos, Contactos, Empleados, Proveedores y Contratos
  */
 export const busquedaGlobal = async (req, res, next) => {
   try {
@@ -55,9 +56,10 @@ export const busquedaGlobal = async (req, res, next) => {
     if (permisos.contactos?.ver) modulosPermitidos.push('contactos');
     if (permisos.empleados?.ver) modulosPermitidos.push('empleados');
     if (permisos.proveedores?.ver) modulosPermitidos.push('proveedores');
+    if (permisos.contratos?.ver) modulosPermitidos.push('contratos');
 
     // 5. Ejecutar búsquedas en paralelo (solo módulos permitidos)
-    const [empresas, remisiones, ordenesTrabajo, productos, contactos, empleados, proveedores] = await Promise.all([
+    const [empresas, remisiones, ordenesTrabajo, productos, contactos, empleados, proveedores, contratos] = await Promise.all([
       modulosPermitidos.includes('empresas') ? buscarEmpresas(sanitized) : Promise.resolve([]),
       modulosPermitidos.includes('remisiones') ? buscarRemisiones(sanitized) : Promise.resolve([]),
       modulosPermitidos.includes('ordenes_trabajo') ? buscarOTs(sanitized) : Promise.resolve([]),
@@ -65,6 +67,7 @@ export const busquedaGlobal = async (req, res, next) => {
       modulosPermitidos.includes('contactos') ? buscarContactos(sanitized) : Promise.resolve([]),
       modulosPermitidos.includes('empleados') ? buscarEmpleados(sanitized) : Promise.resolve([]),
       modulosPermitidos.includes('proveedores') ? buscarProveedores(sanitized) : Promise.resolve([]),
+      modulosPermitidos.includes('contratos') ? buscarContratos(sanitized) : Promise.resolve([]),
     ]);
 
     // 6. Registrar en auditoría si el término es sospechoso
@@ -73,11 +76,12 @@ export const busquedaGlobal = async (req, res, next) => {
     }
 
     const totalResultados = empresas.length + remisiones.length + ordenesTrabajo.length + 
-                           productos.length + contactos.length + empleados.length + proveedores.length;
+                           productos.length + contactos.length + empleados.length + proveedores.length +
+                           contratos.length;
 
     res.json({
       success: true,
-      data: { empresas, remisiones, ordenes_trabajo: ordenesTrabajo, productos, contactos, empleados, proveedores },
+      data: { empresas, remisiones, ordenes_trabajo: ordenesTrabajo, productos, contactos, empleados, proveedores, contratos },
       meta: { query: q, total_resultados: totalResultados }
     });
   } catch (err) {

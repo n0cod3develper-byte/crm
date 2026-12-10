@@ -25,7 +25,7 @@
                 {{else}}
                   El contrato <strong>{{contrato.codigo}}</strong> de <strong>{{contrato.empresa_nombre}}</strong>
                   tiene el ajuste anual de tarifa programado para el <strong>{{contrato.fecha_proximo_ajuste}}</strong>
-                  ({{dias_para_ajuste}} días).
+                  {{#if es_dia_ajuste}}(hoy){{else}}({{dias_para_ajuste}} días){{/if}}.
                 {{/if}}
               </p>
 
