@@ -7,6 +7,10 @@ import { db } from '../../../config/database.js';
 import { contratosRepository } from '../contratos.repository.js';
 import { contratosService } from '../contratos.service.js';
 import { contratosImportService } from '../contratos.import.service.js';
+import {
+  contratosAlertasService,
+  normalizarErrorCalendario,
+} from '../contratos.alertas.service.js';
 
 /**
  * Pruebas de integración del módulo de contratos contra PostgreSQL.
@@ -527,5 +531,68 @@ cond('Contratos: importación parcial', () => {
     expect(encabezados).toContain('Código *');
     expect(encabezados).toContain('Fecha Inicio * (AAAA-MM-DD)');
     expect(encabezados).toContain('Tarifa Vigente *');
+  });
+});
+
+cond('Contratos: DRY RUN y errores de Graph', () => {
+  test('generarAlertas en DRY RUN no escribe alertas ni cambia estados', async () => {
+    const fechas = await db.query(
+      `SELECT to_char(CURRENT_DATE + 60, 'YYYY-MM-DD') AS proxima`
+    );
+    const vencido = await crearContrato(`${PREFIJO}-DRY-TERM`, fechas.rows[0].proxima, {
+      fecha_inicio: '2020-01-01',
+      fecha_fin: '2020-02-01',
+    });
+    const vigente = await crearContrato(`${PREFIJO}-DRY-GEN`, fechas.rows[0].proxima);
+
+    await contratosAlertasService.generarAlertas({ dryRun: true });
+
+    const estados = await db.query(
+      `SELECT id, estado,
+              (SELECT count(*) FROM contrato_alertas a WHERE a.contrato_id = c.id) AS alertas
+       FROM contratos c WHERE id = ANY($1::uuid[])`,
+      [[vencido, vigente]]
+    );
+    const porId = Object.fromEntries(estados.rows.map((f) => [f.id, f]));
+    expect(porId[vencido].estado).toBe('VIGENTE');
+    expect(Number(porId[vencido].alertas)).toBe(0);
+    expect(Number(porId[vigente].alertas)).toBe(0);
+  });
+
+  test('enviarPendientes en DRY RUN no marca ERROR una alerta sin destinatarios', async () => {
+    const ajuste = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS fecha`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-DRY-MAIL`, ajuste.rows[0].fecha);
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, destinatarios_email, fecha_programada, estado)
+       VALUES ($1, $2, 'T-30', 'EMAIL', '{}', CURRENT_DATE, 'PENDIENTE')`,
+      [contratoId, ajuste.rows[0].fecha]
+    );
+
+    await contratosAlertasService.enviarPendientes({ dryRun: true });
+
+    const alerta = await db.query(
+      `SELECT estado, intentos FROM contrato_alertas WHERE contrato_id = $1`,
+      [contratoId]
+    );
+    expect(alerta.rows).toHaveLength(1);
+    expect(alerta.rows[0].estado).toBe('PENDIENTE');
+    expect(alerta.rows[0].intentos).toBe(0);
+  });
+
+  test('normalizarErrorCalendario distingue 401 y 403', () => {
+    const noAuth = normalizarErrorCalendario({ statusCode: 401, message: 'Unauthorized' });
+    const prohibido = normalizarErrorCalendario({
+      statusCode: 403,
+      code: 'ErrorAccessDenied',
+      message: 'Access denied',
+    });
+
+    expect(noAuth.codigo).toBe('401');
+    expect(noAuth.mensaje).toMatch(/autenticación/i);
+    expect(prohibido.codigo).toBe('403');
+    expect(prohibido.mensaje).toMatch(/política de acceso/i);
   });
 });

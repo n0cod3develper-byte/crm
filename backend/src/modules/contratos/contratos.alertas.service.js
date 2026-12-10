@@ -90,16 +90,24 @@ function enmascararEmail(email) {
   return `${local.slice(0, 1)}***@${dominio}`;
 }
 
-function normalizarErrorCalendario(error) {
+export function normalizarErrorCalendario(error) {
   const statusCode = Number(error.statusCode || error.response?.status || 0);
+  const noAutorizado =
+    statusCode === 401 ||
+    error.code === 'InvalidAuthenticationToken' ||
+    error.code === 'Unauthorized';
   const accesoDenegado = statusCode === 403 || error.code === 'ErrorAccessDenied';
-  const codigo = String(statusCode || (accesoDenegado ? 403 : error.code) || 'GRAPH_ERROR').slice(0, 50);
+  const codigo = String(
+    statusCode || (noAutorizado ? 401 : accesoDenegado ? 403 : error.code) || 'GRAPH_ERROR'
+  ).slice(0, 50);
 
   return {
     codigo,
-    mensaje: accesoDenegado
-      ? 'Calendario no habilitado para este buzón. Un administrador debe incluir el buzón en la política de acceso de Graph.'
-      : String(error.message || 'Error creando evento de calendario').slice(0, 1000),
+    mensaje: noAutorizado
+      ? 'Graph rechazó la autenticación (401). Verifique tenant, client id y secreto; la alerta se reintentará.'
+      : accesoDenegado
+        ? 'Calendario no habilitado para este buzón. Un administrador debe incluir el buzón en la política de acceso de Graph.'
+        : String(error.message || 'Error creando evento de calendario').slice(0, 1000),
   };
 }
 
@@ -143,7 +151,19 @@ async function procesarEmail(alerta, { dryRun = false } = {}) {
   );
 
   const destinatarios = (alerta.destinatarios_email || []).filter(Boolean);
+  const respuestaResponsable =
+    responsables.find((r) => r.tipo === 'PRINCIPAL' && r.email)?.email ||
+    responsables.find((r) => r.email)?.email ||
+    null;
+
   if (!destinatarios.length) {
+    if (dryRun) {
+      logger.warn('[Contratos] DRY RUN: alerta sin destinatarios, no se marca ERROR', {
+        alertaId: alerta.id,
+        contrato: contrato.codigo,
+      });
+      return { success: false, dryRun: true, errorMessage: 'Alerta sin destinatarios de correo' };
+    }
     await contratosRepository.actualizarAlerta(alerta.id, {
       estado: 'ERROR',
       reintentable: false,
@@ -179,6 +199,7 @@ async function procesarEmail(alerta, { dryRun = false } = {}) {
       alertaId: alerta.id,
       contrato: contrato.codigo,
       destinatarios,
+      replyTo: respuestaResponsable,
       asunto,
     });
     return { success: true, dryRun: true };
@@ -188,6 +209,7 @@ async function procesarEmail(alerta, { dryRun = false } = {}) {
     to: destinatarios,
     subject: asunto,
     htmlBody,
+    ...(respuestaResponsable && { replyTo: respuestaResponsable }),
   });
 
   if (resultado.success) {
@@ -202,7 +224,13 @@ async function procesarEmail(alerta, { dryRun = false } = {}) {
   }
 
   const codigo = String(resultado.errorCode || '');
+  const noAutorizado =
+    codigo === '401' ||
+    /unauthorized|invalidauthenticationtoken|invalid_client|invalid_grant/i.test(
+      `${codigo} ${resultado.errorMessage || ''}`
+    );
   const reintentable =
+    noAutorizado ||
     codigo === '429' ||
     codigo === 'TooManyRequests' ||
     codigo.startsWith('5') ||
@@ -225,16 +253,9 @@ async function procesarCalendario(alerta, { dryRun = false } = {}) {
   const contrato = await contratosRepository.obtenerPorId(alerta.contrato_id);
   if (!contrato) return { success: false };
 
-  if (
+  const desactualizada =
     contrato.estado !== 'VIGENTE' ||
-    contrato.fecha_proximo_ajuste !== fechaISO(alerta.ciclo_ajuste)
-  ) {
-    await contratosRepository.actualizarAlerta(alerta.id, {
-      estado: 'CANCELADA',
-      updated_at: new Date(),
-    });
-    return { success: true, cancelada: true };
-  }
+    contrato.fecha_proximo_ajuste !== fechaISO(alerta.ciclo_ajuste);
 
   if (dryRun) {
     logger.info('[Contratos] DRY RUN: evento de calendario no creado', {
@@ -242,8 +263,17 @@ async function procesarCalendario(alerta, { dryRun = false } = {}) {
       contrato: contrato.codigo,
       tipo: alerta.tipo_alerta,
       usuario: alerta.usuario_email,
+      cancelaria: desactualizada,
     });
-    return { success: true, dryRun: true };
+    return { success: true, dryRun: true, cancelaria: desactualizada };
+  }
+
+  if (desactualizada) {
+    await contratosRepository.actualizarAlerta(alerta.id, {
+      estado: 'CANCELADA',
+      updated_at: new Date(),
+    });
+    return { success: true, cancelada: true };
   }
 
   try {
@@ -289,14 +319,28 @@ async function procesarCalendario(alerta, { dryRun = false } = {}) {
 export class ContratosAlertasService {
   async generarAlertas({ dryRun = false } = {}) {
     // Persistir TERMINADO antes de generar: un contrato con fecha_fin vencida
-    // deja de alertar y sus alertas pendientes se cancelan.
-    const terminados = await contratosRepository.marcarTerminados();
-    if (terminados.length) {
-      await contratosRepository.cancelarAlertasPendientesDeContratos(terminados);
-      logger.info('[Contratos] Contratos marcados como TERMINADO', {
-        cantidad: terminados.length,
-      });
+    // deja de alertar y sus alertas pendientes se cancelan. En DRY RUN solo se
+    // consulta qué contratos cambiarían, sin escribir estados.
+    let terminados;
+    if (dryRun) {
+      terminados = await contratosRepository.contratosVencidosParaTerminar();
+      if (terminados.length) {
+        logger.info('[Contratos] DRY RUN: contratos que se marcarían TERMINADO', {
+          cantidad: terminados.length,
+        });
+      }
+    } else {
+      terminados = await contratosRepository.marcarTerminados();
+      if (terminados.length) {
+        await contratosRepository.cancelarAlertasPendientesDeContratos(terminados);
+        logger.info('[Contratos] Contratos marcados como TERMINADO', {
+          cantidad: terminados.length,
+        });
+      }
     }
+
+    const registrarAlerta = async (datos) =>
+      dryRun ? { id: null, simulado: true } : contratosRepository.registrarAlerta(datos);
 
     const config = await contratosRepository.obtenerConfig();
     const dias = (config.dias_alertas || []).filter((dia) => Number.isFinite(Number(dia)));
@@ -319,7 +363,7 @@ export class ContratosAlertasService {
       if (tipo) {
         const { emails } = await destinatariosDeAlerta(contrato.id, tipo, config);
         if (emails.length) {
-          const insertada = await contratosRepository.registrarAlerta({
+          const insertada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,
             tipo_alerta: tipo,
@@ -343,7 +387,7 @@ export class ContratosAlertasService {
       const fechaTreinta = sumarDias(ciclo, -30);
       if (fechaTreinta >= hoyBogota()) {
         for (const responsable of responsables) {
-          const creada = await contratosRepository.registrarAlerta({
+          const creada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,
             tipo_alerta: 'T-30',
@@ -357,7 +401,7 @@ export class ContratosAlertasService {
 
       if (config.evento_dia_ajuste) {
         for (const responsable of responsables) {
-          const creada = await contratosRepository.registrarAlerta({
+          const creada = await registrarAlerta({
             contrato_id: contrato.id,
             ciclo_ajuste: ciclo,
             tipo_alerta: 'DIA_AJUSTE',

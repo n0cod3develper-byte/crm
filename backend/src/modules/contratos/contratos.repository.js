@@ -717,6 +717,18 @@ export class ContratosRepository {
    * Persiste el estado TERMINADO de los contratos cuya fecha_fin ya pasó.
    * Devuelve los ids afectados para cancelar sus alertas pendientes.
    */
+  async contratosVencidosParaTerminar(client = null) {
+    const resultado = await ejecutar(
+      client,
+      `SELECT id FROM contratos
+       WHERE estado = 'VIGENTE'
+         AND fecha_fin IS NOT NULL
+         AND fecha_fin < CURRENT_DATE`,
+      []
+    );
+    return resultado.rows.map((fila) => fila.id);
+  }
+
   async marcarTerminados(client = null) {
     const resultado = await ejecutar(
       client,
