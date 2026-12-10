@@ -14,6 +14,7 @@ import {
 import { Modal } from '../common/Modal';
 import { EstadoContratoBadge } from './EstadoContratoBadge';
 import {
+  CRITERIOS_AJUSTE,
   formatoFecha,
   formatoMoneda,
   obtenerAvisosCalendario,
@@ -364,6 +365,15 @@ export function ContratoDetalle({ contratoId, onClose, onEdit }) {
                 <Campo etiqueta="Tarifa vigente">
                   {formatoMoneda(contrato.tarifa_vigente, contrato.moneda)}
                   {contrato.unidad_tarifa ? ` / ${contrato.unidad_tarifa}` : ''}
+                </Campo>
+                <Campo etiqueta="Criterio de ajuste">
+                  {contrato.criterio_ajuste
+                    ? `${CRITERIOS_AJUSTE.find((c) => c.value === contrato.criterio_ajuste)?.label || contrato.criterio_ajuste}${
+                        contrato.valor_criterio !== null && contrato.valor_criterio !== undefined
+                          ? ` · ${Number(contrato.valor_criterio)}`
+                          : ''
+                      }`
+                    : 'Sin definir'}
                 </Campo>
                 <Campo etiqueta="Responsable principal">
                   {contrato.responsable_principal_nombre || 'Sin asignar'}

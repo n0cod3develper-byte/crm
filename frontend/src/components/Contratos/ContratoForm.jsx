@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 import { Modal } from '../common/Modal';
 import { SearchableSelect } from '../ui/SearchableSelect';
+import { CRITERIOS_AJUSTE } from '../../constants/contratos';
 import api from '../../lib/api';
 
 function sumarMeses(fecha, meses) {
@@ -35,6 +36,8 @@ function estadoInicial(contrato) {
     tarifa_vigente: contrato?.tarifa_vigente ?? '',
     moneda: contrato?.moneda || 'COP',
     unidad_tarifa: contrato?.unidad_tarifa || '',
+    criterio_ajuste: contrato?.criterio_ajuste || '',
+    valor_criterio: contrato?.valor_criterio ?? '',
     documento_url: contrato?.documento_url || '',
     observaciones: contrato?.observaciones || '',
     principal: principal?.usuario_id || '',
@@ -127,6 +130,8 @@ export function ContratoForm({ contrato, onClose, onSaved }) {
       tarifa_vigente: Number(form.tarifa_vigente),
       moneda: form.moneda || 'COP',
       unidad_tarifa: form.unidad_tarifa || null,
+      criterio_ajuste: form.criterio_ajuste || null,
+      valor_criterio: form.valor_criterio === '' ? null : Number(form.valor_criterio),
       documento_url: form.documento_url || null,
       observaciones: form.observaciones || null,
       responsables,
@@ -304,6 +309,35 @@ export function ContratoForm({ contrato, onClose, onSaved }) {
               onChange={(e) => actualizar('unidad_tarifa', e.target.value)}
               placeholder="Ej: MENSUAL, HORA, VIAJE"
               maxLength={50}
+            />
+          </div>
+
+          <div>
+            <label style={label}>Criterio de ajuste</label>
+            <select
+              className="input"
+              value={form.criterio_ajuste}
+              onChange={(e) => actualizar('criterio_ajuste', e.target.value)}
+            >
+              <option value="">Sin definir</option>
+              {CRITERIOS_AJUSTE.map((criterio) => (
+                <option key={criterio.value} value={criterio.value}>
+                  {criterio.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label style={label}>Valor del criterio</label>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="input"
+              value={form.valor_criterio}
+              onChange={(e) => actualizar('valor_criterio', e.target.value)}
+              placeholder="Ej: 8.5 (% o valor según el criterio)"
             />
           </div>
 

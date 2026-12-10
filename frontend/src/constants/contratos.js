@@ -15,6 +15,13 @@ export const TIPOS_ALERTA_LABEL = {
   DIA_AJUSTE: 'Día del ajuste',
 };
 
+export const CRITERIOS_AJUSTE = [
+  { value: 'PORCENTAJE', label: 'Porcentaje fijo' },
+  { value: 'IPC', label: 'IPC' },
+  { value: 'FIJO', label: 'Valor fijo' },
+  { value: 'OTRO', label: 'Otro' },
+];
+
 export const DIAS_ALERTA = [
   { value: 60, label: '60 días' },
   { value: 30, label: '30 días' },

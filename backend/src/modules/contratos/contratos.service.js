@@ -206,6 +206,7 @@ export class ContratosService {
     let cicloAnterior = null;
     let cicloNuevo = null;
     let cambioCiclo = false;
+    let responsablesAntes = [];
 
     await withTransaction(async (client) => {
       const actual = await contratosRepository.obtenerBasicoParaActualizar(id, client);
@@ -232,6 +233,14 @@ export class ContratosService {
         moneda: cambios.moneda ?? actual.moneda,
         unidad_tarifa:
           cambios.unidad_tarifa !== undefined ? cambios.unidad_tarifa : actual.unidad_tarifa,
+        criterio_ajuste:
+          cambios.criterio_ajuste !== undefined
+            ? cambios.criterio_ajuste
+            : actual.criterio_ajuste,
+        valor_criterio:
+          cambios.valor_criterio !== undefined
+            ? cambios.valor_criterio
+            : actual.valor_criterio,
         documento_url:
           cambios.documento_url !== undefined ? cambios.documento_url : actual.documento_url,
         observaciones:
@@ -243,6 +252,7 @@ export class ContratosService {
         completo.fecha_proximo_ajuste = await contratosRepository.calcularSiguienteCiclo(
           completo.fecha_inicio,
           completo.periodicidad_ajuste_meses,
+          Number(String(completo.fecha_inicio).slice(8, 10)),
           client
         );
       }
@@ -266,6 +276,7 @@ export class ContratosService {
 
       if (cambios.responsables) {
         await validarUsuarios(cambios.responsables, client);
+        responsablesAntes = await contratosRepository.listarResponsables(id, client);
       }
 
       await contratosRepository.actualizar(id, completo, client);
@@ -293,6 +304,14 @@ export class ContratosService {
       );
     }
 
+    let reprogramacion = null;
+    if (cambios.responsables) {
+      reprogramacion = await contratosAlertasService.reprogramarPorResponsables(id, {
+        anteriores: responsablesAntes.map((r) => r.usuario_id),
+        actuales: cambios.responsables.map((r) => r.usuario_id),
+      });
+    }
+
     const actualizado = await this.obtener(id);
     await auditar(req, 'EDITAR_CONTRATO', antes, {
       id,
@@ -313,6 +332,7 @@ export class ContratosService {
       contrato: actualizado,
       alertas_canceladas: alertasCanceladas.length,
       eventos_reprogramados: eventosReprogramados,
+      reprogramacion_responsables: reprogramacion,
     };
   }
 
@@ -339,6 +359,9 @@ export class ContratosService {
       if (datos.fecha_efectiva < actual.fecha_inicio) {
         throw errorHttp(422, 'La fecha efectiva no puede ser anterior al inicio del contrato');
       }
+      if (actual.fecha_fin && actual.fecha_fin < hoyBogota()) {
+        throw errorHttp(409, 'El contrato está terminado; no se puede aplicar ajuste');
+      }
 
       const tarifaAnterior = Number(actual.tarifa_vigente);
       const tarifaNueva = Number(datos.tarifa_nueva);
@@ -354,6 +377,7 @@ export class ContratosService {
       const siguiente = await contratosRepository.calcularSiguienteCiclo(
         datos.fecha_efectiva,
         actual.periodicidad_ajuste_meses,
+        Number(String(actual.fecha_inicio).slice(8, 10)),
         client
       );
 

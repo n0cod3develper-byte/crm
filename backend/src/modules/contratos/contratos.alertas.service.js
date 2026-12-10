@@ -288,6 +288,16 @@ async function procesarCalendario(alerta, { dryRun = false } = {}) {
 
 export class ContratosAlertasService {
   async generarAlertas({ dryRun = false } = {}) {
+    // Persistir TERMINADO antes de generar: un contrato con fecha_fin vencida
+    // deja de alertar y sus alertas pendientes se cancelan.
+    const terminados = await contratosRepository.marcarTerminados();
+    if (terminados.length) {
+      await contratosRepository.cancelarAlertasPendientesDeContratos(terminados);
+      logger.info('[Contratos] Contratos marcados como TERMINADO', {
+        cantidad: terminados.length,
+      });
+    }
+
     const config = await contratosRepository.obtenerConfig();
     const dias = (config.dias_alertas || []).filter((dia) => Number.isFinite(Number(dia)));
     const configurados = dias.length ? dias : [60, 30, 15, 7];
@@ -297,6 +307,8 @@ export class ContratosAlertasService {
       contratos: contratos.length,
       emails: 0,
       calendarios: 0,
+      terminados: terminados.length,
+      sin_destinatarios: 0,
     };
 
     for (const contrato of contratos) {
@@ -316,6 +328,12 @@ export class ContratosAlertasService {
             fecha_programada: hoyBogota(),
           });
           if (insertada) resumen.emails += 1;
+        } else {
+          resumen.sin_destinatarios += 1;
+          logger.warn('[Contratos] Contrato sin destinatarios para la alerta', {
+            contrato: contrato.codigo,
+            tipo,
+          });
         }
       }
 
@@ -356,6 +374,90 @@ export class ContratosAlertasService {
       logger.info('[Contratos] Alertas generadas en modo DRY RUN', resumen);
     }
     return resumen;
+  }
+
+  /**
+   * Reajusta las alertas del ciclo en curso cuando cambian los responsables:
+   * retira los eventos de calendario de los retirados, actualiza los
+   * destinatarios de los correos aún pendientes y crea los eventos de los
+   * nuevos responsables.
+   */
+  async reprogramarPorResponsables(contratoId, { anteriores = [], actuales = [] } = {}) {
+    const contrato = await contratosRepository.obtenerPorId(contratoId);
+    if (!contrato || contrato.estado !== 'VIGENTE') {
+      return { removidos: 0, agregados: 0, calendarios_creados: 0, eventos_eliminados: 0 };
+    }
+
+    const ciclo = contrato.fecha_proximo_ajuste;
+    const removidos = anteriores.filter((id) => !actuales.includes(id));
+    const agregados = actuales.filter((id) => !anteriores.includes(id));
+    const config = await contratosRepository.obtenerConfig();
+
+    if (removidos.length) {
+      await contratosRepository.cancelarCalendarioDeUsuarios(contratoId, ciclo, removidos);
+    }
+
+    // Los correos son una sola fila por contrato/ciclo/tipo: se actualiza la
+    // lista de destinatarios de los que aún no se han enviado.
+    const emailsPendientes = await contratosRepository.alertasEmailPendientesCiclo(
+      contratoId,
+      ciclo
+    );
+    for (const alerta of emailsPendientes) {
+      const { emails } = await destinatariosDeAlerta(contratoId, alerta.tipo_alerta, config);
+      if (emails.length) {
+        await contratosRepository.actualizarAlerta(alerta.id, {
+          destinatarios_email: emails,
+        });
+      }
+    }
+
+    let calendariosCreados = 0;
+    if (agregados.length) {
+      const usuarios = await contratosRepository.usuariosPorIds(agregados);
+      const fechaTreinta = sumarDias(ciclo, -30);
+      for (const usuario of usuarios) {
+        if (fechaTreinta >= hoyBogota()) {
+          const creada = await contratosRepository.registrarAlerta({
+            contrato_id: contratoId,
+            ciclo_ajuste: ciclo,
+            tipo_alerta: 'T-30',
+            canal: 'CALENDARIO',
+            usuario_id: usuario.id,
+            fecha_programada: fechaTreinta,
+          });
+          if (creada) calendariosCreados += 1;
+        }
+        if (config.evento_dia_ajuste) {
+          const creada = await contratosRepository.registrarAlerta({
+            contrato_id: contratoId,
+            ciclo_ajuste: ciclo,
+            tipo_alerta: 'DIA_AJUSTE',
+            canal: 'CALENDARIO',
+            usuario_id: usuario.id,
+            fecha_programada: ciclo,
+          });
+          if (creada) calendariosCreados += 1;
+        }
+      }
+    }
+
+    let eventosEliminados = 0;
+    if (removidos.length) {
+      try {
+        const resultado = await this.eliminarEventosCancelados({ dryRun: false });
+        eventosEliminados = resultado.eliminadas;
+      } catch {
+        // El job de limpieza los borrará en su próxima ejecución.
+      }
+    }
+
+    return {
+      removidos: removidos.length,
+      agregados: agregados.length,
+      calendarios_creados: calendariosCreados,
+      eventos_eliminados: eventosEliminados,
+    };
   }
 
   async enviarPendientes({ dryRun = false, limite = 200 } = {}) {

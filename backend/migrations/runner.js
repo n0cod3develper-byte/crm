@@ -198,6 +198,8 @@ const MIGRATION_FILES = [
   '151_contratos_module.sql',
   // ── Gerencia: permiso de edición en cotizaciones-servicios (renumerada desde 143) ──
   '152_gerencia_editar_cotizaciones_servicios.sql',
+  // ── Contratos: criterio de ajuste de tarifa (9 Dic 2026) ──
+  '153_contratos_criterio_ajuste.sql',
 ];
 
 /**

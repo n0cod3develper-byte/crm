@@ -13,6 +13,8 @@ const CAMPOS_CONTRATO = `
   c.tarifa_vigente,
   c.moneda,
   c.unidad_tarifa,
+  c.criterio_ajuste,
+  c.valor_criterio,
   c.estado,
   c.documento_id,
   c.documento_url,
@@ -143,7 +145,7 @@ export class ContratosRepository {
     const resultado = await ejecutar(
       client,
       `SELECT id, empresa_id, codigo, estado, tarifa_vigente, objeto, moneda,
-              unidad_tarifa, documento_url, observaciones,
+              unidad_tarifa, criterio_ajuste, valor_criterio, documento_url, observaciones,
               to_char(fecha_inicio, 'YYYY-MM-DD') AS fecha_inicio,
               to_char(fecha_fin, 'YYYY-MM-DD') AS fecha_fin,
               to_char(fecha_proximo_ajuste, 'YYYY-MM-DD') AS fecha_proximo_ajuste,
@@ -176,13 +178,15 @@ export class ContratosRepository {
          empresa_id, codigo, objeto, fecha_inicio, fecha_fin,
          periodicidad_ajuste_meses, fecha_proximo_ajuste,
          tarifa_vigente, moneda, unidad_tarifa,
+         criterio_ajuste, valor_criterio,
          documento_url, observaciones, created_by
        ) VALUES (
          $1, $2, $3, $4, $5,
          $6::smallint,
          COALESCE($7::date, ($4::date + (($6::smallint)::text || ' months')::interval)::date),
          $8, $9, $10,
-         $11, $12, $13
+         $11, $12,
+         $13, $14, $15
        )
        RETURNING id`,
       [
@@ -196,6 +200,8 @@ export class ContratosRepository {
         datos.tarifa_vigente,
         datos.moneda,
         datos.unidad_tarifa,
+        datos.criterio_ajuste || null,
+        datos.valor_criterio ?? null,
         datos.documento_url,
         datos.observaciones,
         datos.usuario_id,
@@ -218,9 +224,11 @@ export class ContratosRepository {
          tarifa_vigente = $9,
          moneda = $10,
          unidad_tarifa = $11,
-         documento_url = $12,
-         observaciones = $13,
-         updated_by = $14,
+         criterio_ajuste = $12,
+         valor_criterio = $13,
+         documento_url = $14,
+         observaciones = $15,
+         updated_by = $16,
          updated_at = NOW()
        WHERE id = $1
        RETURNING id`,
@@ -236,6 +244,8 @@ export class ContratosRepository {
         datos.tarifa_vigente,
         datos.moneda,
         datos.unidad_tarifa,
+        datos.criterio_ajuste || null,
+        datos.valor_criterio ?? null,
         datos.documento_url,
         datos.observaciones,
         datos.usuario_id,
@@ -336,13 +346,20 @@ export class ContratosRepository {
     return resultado.rows[0];
   }
 
-  async calcularSiguienteCiclo(fecha, meses, client = null) {
-    const resultado = await ejecutar(
-      client,
-      `SELECT to_char(($1::date + ($2::text || ' months')::interval)::date, 'YYYY-MM-DD') AS fecha`,
-      [fecha, meses]
-    );
-    return resultado.rows[0].fecha;
+  /**
+   * Suma meses conservando el día ancla del contrato (p. ej. 31-ago + 6m →
+   * 28-feb → 31-ago, en lugar de derivar a 28-ago). Si el mes destino es más
+   * corto, se usa su último día.
+   */
+  async calcularSiguienteCiclo(fecha, meses, diaAncla = null, client = null) {
+    const [anio, mes, dia] = String(fecha).slice(0, 10).split('-').map(Number);
+    const ancla = Number(diaAncla) || dia;
+    const total = anio * 12 + (mes - 1) + Number(meses);
+    const nuevoAnio = Math.floor(total / 12);
+    const nuevoMes = (total % 12) + 1;
+    const ultimoDia = new Date(Date.UTC(nuevoAnio, nuevoMes, 0)).getUTCDate();
+    const nuevoDia = Math.min(ancla, ultimoDia);
+    return `${nuevoAnio}-${String(nuevoMes).padStart(2, '0')}-${String(nuevoDia).padStart(2, '0')}`;
   }
 
   async actualizarCiclo(id, { tarifa, fechaProximoAjuste, usuarioId }, client) {
@@ -689,8 +706,68 @@ export class ContratosRepository {
        FROM contratos c
        JOIN companies co ON co.id = c.empresa_id
        WHERE c.estado = 'VIGENTE'
+         AND (c.fecha_fin IS NULL OR c.fecha_fin >= CURRENT_DATE)
        ORDER BY c.fecha_proximo_ajuste ASC`,
       []
+    );
+    return resultado.rows;
+  }
+
+  /**
+   * Persiste el estado TERMINADO de los contratos cuya fecha_fin ya pasó.
+   * Devuelve los ids afectados para cancelar sus alertas pendientes.
+   */
+  async marcarTerminados(client = null) {
+    const resultado = await ejecutar(
+      client,
+      `UPDATE contratos SET estado = 'TERMINADO', updated_at = NOW()
+       WHERE estado = 'VIGENTE'
+         AND fecha_fin IS NOT NULL
+         AND fecha_fin < CURRENT_DATE
+       RETURNING id`,
+      []
+    );
+    return resultado.rows.map((fila) => fila.id);
+  }
+
+  async cancelarAlertasPendientesDeContratos(ids, client = null) {
+    if (!ids.length) return [];
+    const resultado = await ejecutar(
+      client,
+      `UPDATE contrato_alertas SET estado = 'CANCELADA', updated_at = NOW()
+       WHERE contrato_id = ANY($1::uuid[]) AND estado = 'PENDIENTE'
+       RETURNING id, canal, graph_event_id, usuario_id`,
+      [ids]
+    );
+    return resultado.rows;
+  }
+
+  async cancelarCalendarioDeUsuarios(contratoId, ciclo, usuarioIds, client = null) {
+    if (!usuarioIds.length) return [];
+    const resultado = await ejecutar(
+      client,
+      `UPDATE contrato_alertas SET estado = 'CANCELADA', updated_at = NOW()
+       WHERE contrato_id = $1
+         AND ciclo_ajuste = $2
+         AND canal = 'CALENDARIO'
+         AND usuario_id = ANY($3::uuid[])
+         AND estado IN ('PENDIENTE', 'ENVIADA')
+       RETURNING id, graph_event_id, usuario_id`,
+      [contratoId, ciclo, usuarioIds]
+    );
+    return resultado.rows;
+  }
+
+  async alertasEmailPendientesCiclo(contratoId, ciclo, client = null) {
+    const resultado = await ejecutar(
+      client,
+      `SELECT id, tipo_alerta
+       FROM contrato_alertas
+       WHERE contrato_id = $1
+         AND ciclo_ajuste = $2
+         AND canal = 'EMAIL'
+         AND estado = 'PENDIENTE'`,
+      [contratoId, ciclo]
     );
     return resultado.rows;
   }
@@ -717,6 +794,7 @@ export class ContratosRepository {
        FROM contratos c
        JOIN companies co ON co.id = c.empresa_id
        WHERE c.estado = 'VIGENTE'
+         AND (c.fecha_fin IS NULL OR c.fecha_fin >= CURRENT_DATE)
          AND c.fecha_proximo_ajuste <= CURRENT_DATE + 60
          AND (
            EXISTS (

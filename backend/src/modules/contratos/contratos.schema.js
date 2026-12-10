@@ -25,6 +25,16 @@ const textoOpcional = (max) =>
     z.string().trim().max(max).nullable()
   );
 
+const criterioAjuste = z.preprocess(
+  (valor) => (valor === '' || valor === undefined ? null : valor),
+  z.enum(['PORCENTAJE', 'IPC', 'FIJO', 'OTRO']).nullable()
+);
+
+const valorCriterio = z.preprocess(
+  (valor) => (valor === '' || valor === undefined || valor === null ? null : valor),
+  z.coerce.number().finite().min(0).max(9999999999999.99).nullable()
+);
+
 const urlOpcional = z.preprocess(
   (valor) => (valor === '' || valor === undefined ? null : valor),
   z
@@ -62,6 +72,8 @@ export const crearContratoSchema = z.object({
     .transform((valor) => valor.toUpperCase())
     .default('COP'),
   unidad_tarifa: textoOpcional(50),
+  criterio_ajuste: criterioAjuste.optional(),
+  valor_criterio: valorCriterio.optional(),
   documento_url: urlOpcional,
   observaciones: textoOpcional(2000),
   responsables: z.array(responsableSchema).min(1).max(20),

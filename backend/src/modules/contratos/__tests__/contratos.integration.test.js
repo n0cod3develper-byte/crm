@@ -86,7 +86,7 @@ beforeAll(async () => {
      ORDER BY created_at ASC NULLS LAST LIMIT 1`
   );
   const users = await db.query(
-    `SELECT id FROM users WHERE is_active = TRUE AND email IS NOT NULL ORDER BY created_at ASC LIMIT 2`
+    `SELECT id, email FROM users WHERE is_active = TRUE AND email IS NOT NULL ORDER BY created_at ASC LIMIT 2`
   );
   empresaId = empresa.rows[0]?.id || null;
   empresaNit = empresa.rows[0]?.nit || null;
@@ -333,6 +333,137 @@ cond('Contratos: ciclo de alertas', () => {
       [contratoId]
     );
     expect(ajustes.rows[0].n).toBe(1);
+  });
+});
+
+cond('Contratos: datos y ciclo (L3)', () => {
+  test('un contrato con fecha_fin vencida se marca TERMINADO y deja de alertar', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-TERMINADO`, fecha.rows[0].actual, {
+      fecha_inicio: '2025-01-01',
+      fecha_fin: '2025-06-01',
+    });
+
+    const previos = await db.query(
+      `SELECT id, estado FROM contratos
+       WHERE estado = 'VIGENTE' AND fecha_fin IS NOT NULL AND fecha_fin < CURRENT_DATE`
+    );
+
+    const terminados = await contratosRepository.marcarTerminados();
+    expect(terminados).toContain(contratoId);
+
+    const detalle = await contratosService.obtener(contratoId);
+    expect(detalle.estado_contractual).toBe('TERMINADO');
+
+    const paraAlertas = await contratosRepository.contratosParaAlertas();
+    expect(paraAlertas.some((c) => c.id === contratoId)).toBe(false);
+
+    await expect(
+      contratosService.aplicarAjuste(
+        contratoId,
+        {
+          fecha_efectiva: fecha.rows[0].actual,
+          tarifa_nueva: 1100000,
+          porcentaje: null,
+          nota: 'No debe aplicarse',
+          fecha_proximo_ajuste_actual: fecha.rows[0].actual,
+        },
+        req
+      )
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // Restaurar contratos ajenos que la prueba pudo marcar.
+    for (const fila of previos.rows) {
+      if (fila.id !== contratoId) {
+        await db.query('UPDATE contratos SET estado = $2 WHERE id = $1', [
+          fila.id,
+          fila.estado,
+        ]);
+      }
+    }
+  });
+
+  test('cambiar responsables retira al anterior y programa al nuevo', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-RESP`, fecha.rows[0].actual);
+
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada, estado)
+       VALUES ($1, $2, 'DIA_AJUSTE', 'CALENDARIO', $3, $2, 'PENDIENTE')`,
+      [contratoId, fecha.rows[0].actual, usuarios[0].id]
+    );
+    await db.query(
+      `INSERT INTO contrato_alertas
+         (contrato_id, ciclo_ajuste, tipo_alerta, canal, destinatarios_email,
+          fecha_programada, estado)
+       VALUES ($1, $2, 'T-30', 'EMAIL', $3, $2, 'PENDIENTE')`,
+      [contratoId, fecha.rows[0].actual, [usuarios[0].email]]
+    );
+
+    const resultado = await contratosService.actualizar(
+      contratoId,
+      { responsables: [{ usuario_id: usuarios[1].id, tipo: 'PRINCIPAL' }] },
+      req
+    );
+
+    expect(resultado.reprogramacion_responsables.removidos).toBe(1);
+    expect(resultado.reprogramacion_responsables.agregados).toBe(1);
+
+    const alertas = await alertasDe(contratoId);
+    const calendarioAnterior = alertas.find(
+      (a) => a.canal === 'CALENDARIO' && a.usuario_id === usuarios[0].id
+    );
+    expect(calendarioAnterior.estado).toBe('CANCELADA');
+
+    const calendarioNuevo = alertas.find(
+      (a) => a.canal === 'CALENDARIO' && a.usuario_id === usuarios[1].id
+    );
+    expect(calendarioNuevo).toBeTruthy();
+    expect(calendarioNuevo.estado).toBe('PENDIENTE');
+
+    const correo = alertas.find((a) => a.canal === 'EMAIL');
+    expect(correo.destinatarios_email).toContain(usuarios[1].email);
+  });
+
+  test('guarda y actualiza el criterio de ajuste', async () => {
+    const fecha = await db.query(
+      `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`
+    );
+    const contratoId = await crearContrato(`${PREFIJO}-CRITERIO`, fecha.rows[0].actual, {
+      criterio_ajuste: 'PORCENTAJE',
+      valor_criterio: 8.5,
+    });
+
+    let detalle = await contratosService.obtener(contratoId);
+    expect(detalle.criterio_ajuste).toBe('PORCENTAJE');
+    expect(Number(detalle.valor_criterio)).toBe(8.5);
+
+    await contratosService.actualizar(
+      contratoId,
+      { criterio_ajuste: 'IPC', valor_criterio: 5.2 },
+      req
+    );
+
+    detalle = await contratosService.obtener(contratoId);
+    expect(detalle.criterio_ajuste).toBe('IPC');
+    expect(Number(detalle.valor_criterio)).toBe(5.2);
+  });
+
+  test('el ciclo conserva el día ancla en meses cortos', async () => {
+    expect(await contratosRepository.calcularSiguienteCiclo('2026-08-31', 6, 31)).toBe(
+      '2027-02-28'
+    );
+    expect(await contratosRepository.calcularSiguienteCiclo('2027-02-28', 6, 31)).toBe(
+      '2027-08-31'
+    );
+    expect(await contratosRepository.calcularSiguienteCiclo('2026-01-15', 1, 15)).toBe(
+      '2026-02-15'
+    );
   });
 });
 
