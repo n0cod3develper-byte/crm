@@ -38,6 +38,7 @@ export function buildUploadPath(entidadTipo, entidadId, tipoSlug) {
     EMPRESA: 'empresas',
     PROVEEDOR: 'proveedores',
     OT: 'ordenes_trabajo',
+    CONTRATO: 'contratos',
   };
   const base = carpetaEntidad[entidadTipo] || 'general';
   return path.join(base, entidadId.toString(), tipoSlug || 'general').replace(/\\/g, '/');

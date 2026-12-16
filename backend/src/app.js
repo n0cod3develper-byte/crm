@@ -42,6 +42,7 @@ import mantenimientoRoutes from './modules/mantenimiento/mantenimiento.routes.js
 import proveedoresRoutes from './modules/proveedores/proveedores.routes.js';
 import comprasRoutes from './modules/compras/compras.routes.js';
 import documentosRoutes from './modules/documentos/documentos.routes.js';
+import contratosRoutes from './modules/contratos/contratos.routes.js';
 import webhooksRoutes from './modules/webhooks/webhooks.routes.js';
 import adminRoutes from './modules/admin/admin.routes.js';
 import rolesRoutes from './modules/roles/roles.routes.js';
@@ -69,6 +70,7 @@ import busquedaGlobalRoutes from './modules/busqueda-global/busquedaGlobal.route
 import horasExtrasRoutes from './modules/horas_extras/horasExtras.routes.js';
 import { iniciarJobCierreAutomatico } from './jobs/turnosCierreAutomatico.job.js';
 import { iniciarJobSoatEmail } from './jobs/soatEmailNotifier.js';
+import { iniciarJobContratosAlertas } from './jobs/contratosAlertas.job.js';
 import { iniciarJobCierreContableOT } from './jobs/cierreContableOT.job.js';
 import { iniciarJobEnvioCampanas } from './jobs/emailCampanaJob.js';
 import { iniciarJobRebotes } from './jobs/emailRebotesJob.js';
@@ -171,6 +173,25 @@ app.get('/health', async (_req, res) => {
   }
 });
 
+// ─── Versión desplegada ──────────────────────────────────────
+app.get('/version', async (_req, res) => {
+  try {
+    const { rows } = await db.query(
+      'SELECT filename, applied_at FROM _migrations ORDER BY id DESC LIMIT 1'
+    );
+    res.json({
+      name: '@cargar-crm/backend',
+      version: '1.0.0',
+      env: env.NODE_ENV,
+      ultima_migracion: rows[0] || null,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    logger.error('Version check failed', { error: error.message });
+    res.status(503).json({ status: 'error', error: error.message });
+  }
+});
+
 // ─── API v1 ──────────────────────────────────────────────────
 const API = '/api/v1';
 app.use(`${API}/webhooks`,      webhooksRoutes);
@@ -209,6 +230,7 @@ app.use(`${API}/mantenimiento`, mantenimientoRoutes);
 app.use(`${API}/proveedores`, proveedoresRoutes);
 app.use(`${API}/compras`, comprasRoutes);
 app.use(`${API}/documentos`, documentosRoutes);
+app.use(`${API}/contratos`, contratosRoutes);
 app.use(`${API}/facturacion`, facturacionRoutes);
 app.use(`${API}/catalogo-servicios`, catalogoServiciosRoutes);
 app.use(`${API}/servicios`, serviciosRoutes);
@@ -275,7 +297,14 @@ async function bootstrap() {
     const output = execSync(`node "${runnerPath}"`, { cwd: backendRoot, stdio: 'pipe', encoding: 'utf-8' });
     logger.info('✅ Migraciones completadas:\n' + output);
   } catch (err) {
-    logger.warn('⚠️ Error ejecutando migraciones (el servidor continuará):', { error: err.message, output: err.stdout || '' });
+    // Un fallo de migración deja el esquema en un estado indeterminado: no se
+    // debe arrancar el servidor con la base a medio migrar.
+    logger.error('❌ Error ejecutando migraciones; se aborta el arranque', {
+      error: err.message,
+      output: err.stdout || '',
+      stderr: err.stderr || '',
+    });
+    process.exit(1);
   }
 
   await connectRedis();
@@ -285,6 +314,13 @@ async function bootstrap() {
 
   // Iniciar job de notificaciones de SOAT (06:00 America/Bogota)
   iniciarJobSoatEmail();
+
+  // Iniciar job de alertas de contratos (07:00 America/Bogota)
+  if (env.CONTRATOS_JOB_ENABLED) {
+    iniciarJobContratosAlertas();
+  } else {
+    logger.info('[Contratos] Job de alertas deshabilitado por CONTRATOS_JOB_ENABLED=false');
+  }
 
   // Iniciar job de cierre contable mensual de OTs
   iniciarJobCierreContableOT();

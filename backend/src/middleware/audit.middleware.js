@@ -35,7 +35,8 @@ const MODULE_MAP = {
   '/api/v1/informes': 'informes',
   '/api/v1/dashboard': 'dashboard',
   '/api/v1/reports': 'reportes',
-  '/api/v1/mantenimientos-programados': 'ordenes_trabajo'
+  '/api/v1/mantenimientos-programados': 'ordenes_trabajo',
+  '/api/v1/contratos': 'contratos'
 };
 
 const MUTATIONAL_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);

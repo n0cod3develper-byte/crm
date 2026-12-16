@@ -7,7 +7,7 @@ import {
   ShoppingCart, ShoppingBag, Receipt, Clock, BookOpen, MapPin, History, PlusCircle,
   Bookmark, ClipboardList, Shield, Sun, Moon, Monitor,
   CalendarClock, Database, PieChart, DollarSign,
-  MessageSquareCode, Briefcase, XCircle, AlertTriangle, Mail
+  MessageSquareCode, Briefcase, XCircle, AlertTriangle, Mail, FileSignature
 } from 'lucide-react';
 import { useSidebarStore } from '../../stores/sidebarStore';
 import { useThemeStore } from '../../stores/themeStore';
@@ -40,6 +40,7 @@ const navItems = [
   { label: 'Empleados', icon: Users, to: '/employees', modulo: 'empleados' },
   { label: 'Plantillas Cert.', icon: FileText, to: '/certificados/plantillas', modulo: 'empleados', indent: true },
   { label: 'Equipos', icon: Truck, to: '/equipos', modulo: 'equipos' },
+  { label: 'Contratos', icon: FileSignature, to: '/contratos', modulo: 'contratos' },
   { label: 'Mantenimiento', icon: Wrench, to: '/mantenimiento', modulo: 'ordenes_trabajo' },
   { label: 'Cortes Contables', icon: Clock, to: '/mantenimiento/cortes', modulo: 'ordenes_trabajo', indent: true },
   { label: 'Plantillas PM', icon: Settings, to: '/mantenimiento/configuracion', modulo: 'ordenes_trabajo' },

@@ -1,0 +1,10 @@
+{
+  "fecha": "2026-12-09T19:44:14.206Z",
+  "resultado": {
+    "id": "P8",
+    "esperado": "403",
+    "obtenido": "creado id=AAMkAGQ1MmFiNzdjLTZlMDItNGMyNy1hZGU0LTU2ZGJmMjgwZGUzYgBGAAAAAAAf2ROtlxtRQ69mR5zQHuwuBwALsOdAnGI_S5eNesg7DcLnAAAAAAENAAALsOdAnGI_S5eNesg7DcLnAAKShbcVAAA= (NO bloqueado)",
+    "http": 201,
+    "ok": false
+  }
+}

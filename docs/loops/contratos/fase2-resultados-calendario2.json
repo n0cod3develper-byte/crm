@@ -1,0 +1,34 @@
+{
+  "fecha": "2026-12-09T19:24:17.555Z",
+  "tz": "America/Bogota",
+  "res": [
+    {
+      "id": "P5",
+      "esperado": "Evento creado",
+      "obtenido": "id=AAMkAGI3YjNlMzVjLWM3NDQtNDhlMC04YTU5LTI0ODY2ZDZiMWMzYQBGAAAAAACnfUnsKlgyQ4dkNUWeFBtYBwBL1dQu5IfuT4qECeNMI-B6AAAAAAENAABL1dQu5IfuT4qECeNMI-B6AAKai8Z7AAA=",
+      "http": 201,
+      "ok": true
+    },
+    {
+      "id": "P12",
+      "esperado": "all-day 2026-12-09 en America/Bogota",
+      "obtenido": "render=2026-12-09T00:00:00.0000000 tz=America/Bogota end=2026-12-10T00:00:00.0000000 allDay=true",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": "P6",
+      "esperado": "start=2026-12-10",
+      "obtenido": "render=2026-12-10T00:00:00.0000000",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": "P7",
+      "esperado": "404 tras borrar",
+      "obtenido": "GET posterior → 404",
+      "http": 404,
+      "ok": true
+    }
+  ]
+}

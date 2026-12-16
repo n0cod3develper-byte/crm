@@ -150,6 +150,26 @@ export async function buscarProveedores(searchTerm) {
 }
 
 /**
+ * Buscar contratos por código, empresa u objeto
+ */
+export async function buscarContratos(searchTerm) {
+  const sql = `
+    SELECT c.id, c.codigo, c.estado, co.name AS empresa,
+           to_char(c.fecha_proximo_ajuste, 'YYYY-MM-DD') AS fecha_proximo_ajuste
+    FROM contratos c
+    JOIN companies co ON co.id = c.empresa_id
+    WHERE c.estado <> 'ANULADO'
+      AND (c.codigo ILIKE $1 OR co.name ILIKE $1 OR c.objeto ILIKE $1)
+    ORDER BY
+      CASE WHEN c.codigo ILIKE $1 THEN 0 ELSE 1 END,
+      c.fecha_proximo_ajuste ASC
+    LIMIT ${MAX_RESULTS_PER_MODULE}
+  `;
+  const result = await query(sql, [`%${searchTerm}%`]);
+  return result.rows;
+}
+
+/**
  * Registrar búsqueda anómala en auditoría
  */
 export async function registrarBusquedaAnomala(userId, searchQuery, ipAddress) {

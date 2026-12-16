@@ -1,0 +1,33 @@
+{
+  "fecha": "2026-12-09T19:43:12.954Z",
+  "res": [
+    {
+      "id": "P4",
+      "esperado": "403",
+      "obtenido": "ENVIADO desde servicioalcliente@cargar.com.co (buzón dentro del grupo o sin política)",
+      "http": 202,
+      "ok": false
+    },
+    {
+      "id": "P8",
+      "esperado": "403",
+      "obtenido": "ErrorInvalidRequest: Your request can't be completed. The duration of an event marked as All day must be at least 24 hours.",
+      "http": 400,
+      "ok": false
+    },
+    {
+      "id": "P2-ext servicioalcliente@cargar.com.co",
+      "esperado": "Aceptado",
+      "obtenido": "success=true",
+      "http": 202,
+      "ok": true
+    },
+    {
+      "id": "P2-ext ralvarezloud@gmail.com",
+      "esperado": "Aceptado",
+      "obtenido": "success=true",
+      "http": 202,
+      "ok": true
+    }
+  ]
+}

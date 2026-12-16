@@ -1,0 +1,62 @@
+{
+  "fecha": "2026-12-09T19:19:10.026Z",
+  "tz": "America/Bogota",
+  "resultados": [
+    {
+      "id": "P1",
+      "prueba": "Autenticación app registration",
+      "esperado": "Token",
+      "obtenido": "token longitud 2178",
+      "http": 200,
+      "ok": true
+    },
+    {
+      "id": "P2",
+      "prueba": "Envío desde buzón centralizado con plantilla",
+      "esperado": "Entregado",
+      "obtenido": "success=true, to=sistemas@cargar.com.co",
+      "http": 202,
+      "ok": true
+    },
+    {
+      "id": "P3",
+      "prueba": "Reply-To y asunto",
+      "esperado": "Según diseño",
+      "obtenido": "asunto=\"Ajuste de tarifa en 30 días - CT-PRUEBA-F2 - EMPRESA SINTÉTICA SAS\"; Reply-To ausente en emailService.js:sendMail",
+      "http": "n/a",
+      "ok": false
+    },
+    {
+      "id": "P4",
+      "prueba": "Remitente fuera del grupo de correo",
+      "esperado": "403",
+      "obtenido": "ErrorInvalidUser: The requested user 'admin@gmail.com' is invalid.",
+      "http": 404,
+      "ok": false
+    },
+    {
+      "id": "P5",
+      "prueba": "Evento [PRUEBA] en buzón dentro del grupo",
+      "esperado": "Creado",
+      "obtenido": "ErrorInvalidRequest: Your request can't be completed. The duration of an event marked as All day must be at least 24 hours.",
+      "http": 400,
+      "ok": false
+    },
+    {
+      "id": "P12",
+      "prueba": "Zona horaria",
+      "esperado": "America/Bogota",
+      "obtenido": "no verificado (P5 falló)",
+      "http": 400,
+      "ok": false
+    },
+    {
+      "id": "P8",
+      "prueba": "Evento en buzón fuera del grupo",
+      "esperado": "403",
+      "obtenido": "ErrorInvalidUser: The requested user 'admin@gmail.com' is invalid.",
+      "http": 404,
+      "ok": false
+    }
+  ]
+}

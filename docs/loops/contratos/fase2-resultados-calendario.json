@@ -1,0 +1,41 @@
+{
+  "fecha": "2026-12-09T19:21:42.319Z",
+  "tz": "America/Bogota",
+  "res": [
+    {
+      "id": "P5",
+      "esperado": "Evento creado",
+      "obtenido": "id=AAMkAGI3YjNlMzVjLWM3NDQtNDhlMC04YTU5LTI0ODY2ZDZiMWMzYQBGAAAAAACnfUnsKlgyQ4dkNUWeFBtYBwBL1dQu5IfuT4qECeNMI-B6AAAAAAENAABL1dQu5IfuT4qECeNMI-B6AAKai8Z6AAA= subject=\"Ajuste de tarifa hoy: CT-PRUEBA-F2 - EMPRESA SINTÉTICA SAS\"",
+      "http": 201,
+      "ok": true
+    },
+    {
+      "id": "P12",
+      "esperado": "America/Bogota all-day",
+      "obtenido": "start=2026-12-09T00:00:00.0000000 tz=UTC end=2026-12-10T00:00:00.0000000 allDay=true",
+      "http": 200,
+      "ok": false
+    },
+    {
+      "id": "P6",
+      "esperado": "Actualizado",
+      "obtenido": "ErrorInvalidRequest: Your request can't be completed. The Event.End property for an all-day event needs to be set to midnight.",
+      "http": 400,
+      "ok": false
+    },
+    {
+      "id": "P7",
+      "esperado": "404 tras borrar",
+      "obtenido": "GET posterior → 404",
+      "http": 404,
+      "ok": true
+    },
+    {
+      "id": "P8",
+      "esperado": "403",
+      "obtenido": "ErrorInvalidUser: The requested user 'admin@gmail.com' is invalid.",
+      "http": 404,
+      "ok": false
+    }
+  ]
+}

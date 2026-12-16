@@ -24,6 +24,10 @@ const envSchema = z.object({
   GRAPH_SENDER_MAILBOX: z.string().optional(),
   SOAT_ALERT_RECIPIENTS: z.string().optional(),
 
+  CONTRATOS_JOB_ENABLED: z.string().default('true').transform(v => v !== 'false'),
+  CONTRATOS_ALERTAS_DRY_RUN: z.string().default('true').transform(v => v !== 'false'),
+  CONTRATOS_GRAPH_TIMEZONE: z.string().default('America/Bogota'),
+
   FRONTEND_URL: z.string().url().default('http://localhost:3000'),
   CORS_ORIGINS: z.string().optional(),
   API_BASE_URL: z.string().default('http://localhost:3005'),
