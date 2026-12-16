@@ -872,8 +872,20 @@ export class ContratosRepository {
            OR (
              a.estado = 'ERROR'
              AND (
-               a.ultimo_error_codigo = '403'
-               OR (a.reintentable = TRUE AND a.intentos < 5)
+               -- Un buzón fuera de la política de Graph (403) depende de un
+               -- administrador externo: se reintenta con espera creciente
+               -- (1, 2, 4, 8, 16 y luego cada 30 días) en vez de a diario.
+               (
+                 a.ultimo_error_codigo = '403'
+                 AND a.updated_at <=
+                   NOW() -
+                   (LEAST(POWER(2, GREATEST(a.intentos - 1, 0)), 30)::int || ' days')::interval
+               )
+               OR (
+                 a.ultimo_error_codigo IS DISTINCT FROM '403'
+                 AND a.reintentable = TRUE
+                 AND a.intentos < 5
+               )
              )
            )
          )

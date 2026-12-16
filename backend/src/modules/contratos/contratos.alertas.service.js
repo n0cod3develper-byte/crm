@@ -312,8 +312,8 @@ async function procesarEmail(alerta, { dryRun = false } = {}) {
     logger.info('[Contratos] DRY RUN: correo no enviado', {
       alertaId: alerta.id,
       contrato: contrato.codigo,
-      destinatarios,
-      replyTo: respuestaResponsable,
+      destinatarios: destinatarios.map(enmascararEmail),
+      replyTo: respuestaResponsable ? enmascararEmail(respuestaResponsable) : null,
       asunto,
     });
     return { success: true, dryRun: true };
@@ -376,7 +376,7 @@ async function procesarCalendario(alerta, { dryRun = false } = {}) {
       alertaId: alerta.id,
       contrato: contrato.codigo,
       tipo: alerta.tipo_alerta,
-      usuario: alerta.usuario_email,
+      usuario: enmascararEmail(alerta.usuario_email),
       cancelaria: desactualizada,
     });
     return { success: true, dryRun: true, cancelaria: desactualizada };
@@ -467,9 +467,11 @@ export class ContratosAlertasService {
       calendarios: 0,
       terminados: terminados.length,
       sin_destinatarios: 0,
+      errores: 0,
     };
 
     for (const contrato of contratos) {
+      try {
       const ciclo = contrato.fecha_proximo_ajuste;
       const diferencia = diferenciaDias(ciclo);
       const tipo = tipoParaDiferencia(diferencia, configurados);
@@ -537,6 +539,13 @@ export class ContratosAlertasService {
           });
           if (creada) resumen.calendarios += 1;
         }
+      }
+      } catch (error) {
+        resumen.errores += 1;
+        logger.warn('[Contratos] No se pudieron generar alertas para el contrato', {
+          contrato: contrato.codigo,
+          error: error.message,
+        });
       }
     }
 

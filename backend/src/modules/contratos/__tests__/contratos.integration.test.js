@@ -112,20 +112,26 @@ afterEach(async () => {
 });
 
 cond('Contratos: reintento de calendario 403', () => {
-  test('un ERROR 403 se reintenta aunque haya superado 5 intentos', async () => {
+  test('un 403 superado 5 intentos respeta el backoff creciente', async () => {
     const ajuste = await db.query(
       `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS fecha`
     );
     const contratoId = await crearContrato(`${PREFIJO}-403`, ajuste.rows[0].fecha);
 
+    // T-30 falló hace 31 días con 11 intentos: el backoff ya venció (30 días).
+    // DIA_AJUSTE falló ayer con 3 intentos: debe esperar 4 días.
     await db.query(
       `INSERT INTO contrato_alertas
          (contrato_id, ciclo_ajuste, tipo_alerta, canal, usuario_id, fecha_programada,
-          estado, reintentable, intentos, ultimo_error_codigo, ultimo_error)
+          estado, reintentable, intentos, ultimo_error_codigo, ultimo_error, updated_at)
        VALUES
-         ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 11, '403', 'Calendario no habilitado'),
-         ($1, $2, 'T-15', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 11, '500', 'Error temporal'),
-         ($1, $2, 'T-7',  'CALENDARIO', $3, $2, 'ENVIADA', TRUE, 1, NULL, NULL)`,
+         ($1, $2, 'T-30', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 11, '403',
+          'Calendario no habilitado', NOW() - INTERVAL '31 days'),
+         ($1, $2, 'T-15', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 11, '500',
+          'Error temporal', NOW() - INTERVAL '31 days'),
+         ($1, $2, 'DIA_AJUSTE', 'CALENDARIO', $3, $2, 'ERROR', TRUE, 3, '403',
+          'Calendario no habilitado', NOW() - INTERVAL '1 day'),
+         ($1, $2, 'T-7',  'CALENDARIO', $3, $2, 'ENVIADA', TRUE, 1, NULL, NULL, NOW())`,
       [contratoId, ajuste.rows[0].fecha, usuarios[0].id]
     );
 
@@ -341,6 +347,27 @@ cond('Contratos: ciclo de alertas', () => {
 });
 
 cond('Contratos: datos y ciclo (L3)', () => {
+  test('rechaza un próximo ajuste posterior a la fecha de fin al editar', async () => {
+    const contratoId = await crearContrato(`${PREFIJO}-FECHAS`, '2026-09-01', {
+      fecha_inicio: '2026-01-01',
+      fecha_fin: '2026-12-31',
+    });
+
+    await expect(
+      contratosService.actualizar(
+        contratoId,
+        { fecha_fin: '2026-12-31', fecha_proximo_ajuste: '2027-06-01' },
+        req
+      )
+    ).rejects.toThrow(/posterior a la fecha de fin/);
+
+    // Sin tocar fechas la edición sigue permitida aunque el ciclo histórico
+    // esté fuera de vigencia.
+    await expect(
+      contratosService.actualizar(contratoId, { observaciones: 'Sin cambios de fecha' }, req)
+    ).resolves.toBeTruthy();
+  });
+
   test('un contrato con fecha_fin vencida se marca TERMINADO y deja de alertar', async () => {
     const fecha = await db.query(
       `SELECT to_char(CURRENT_DATE + 20, 'YYYY-MM-DD') AS actual`

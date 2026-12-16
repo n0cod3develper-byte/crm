@@ -50,7 +50,34 @@ export const responsableSchema = z.object({
   tipo: z.enum(TIPOS_RESPONSABLE).default('PRINCIPAL'),
 });
 
-export const crearContratoSchema = z.object({
+/**
+ * Coherencia temporal del contrato: el fin no puede ir antes del inicio y el
+ * próximo ajuste debe caer dentro de la vigencia (si el contrato tiene fin).
+ * Se aplica al crear, al importar y al editar.
+ */
+function validarCoherenciaFechas(datos, ctx) {
+  if (datos.fecha_inicio && datos.fecha_fin && datos.fecha_fin < datos.fecha_inicio) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['fecha_fin'],
+      message: 'La fecha de fin no puede ser anterior a la fecha de inicio',
+    });
+  }
+  if (
+    datos.fecha_fin &&
+    datos.fecha_proximo_ajuste &&
+    datos.fecha_proximo_ajuste > datos.fecha_fin
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['fecha_proximo_ajuste'],
+      message:
+        'La fecha del próximo ajuste no puede ser posterior a la fecha de fin del contrato',
+    });
+  }
+}
+
+const contratoBase = z.object({
   empresa_id: z.string().uuid(),
   codigo: z
     .string()
@@ -79,7 +106,11 @@ export const crearContratoSchema = z.object({
   responsables: z.array(responsableSchema).min(1).max(20),
 });
 
-export const actualizarContratoSchema = crearContratoSchema.partial();
+export const crearContratoSchema = contratoBase.superRefine(validarCoherenciaFechas);
+
+export const actualizarContratoSchema = contratoBase
+  .partial()
+  .superRefine(validarCoherenciaFechas);
 
 export const aplicarAjusteSchema = z.object({
   fecha_efectiva: fecha,

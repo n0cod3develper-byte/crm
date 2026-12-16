@@ -107,6 +107,12 @@ export function ContratoForm({ contrato, onClose, onSaved }) {
     if (!form.empresa_id) return toast.error('Seleccione la empresa');
     if (!form.codigo.trim()) return toast.error('El código es obligatorio');
     if (!form.fecha_inicio) return toast.error('La fecha de inicio es obligatoria');
+    if (form.fecha_fin && form.fecha_fin < form.fecha_inicio) {
+      return toast.error('La fecha de fin no puede ser anterior a la fecha de inicio');
+    }
+    if (form.fecha_fin && form.fecha_proximo_ajuste > form.fecha_fin) {
+      return toast.error('El próximo ajuste no puede ser posterior a la fecha de fin');
+    }
     if (!form.principal) return toast.error('Seleccione el responsable principal');
     if (form.tarifa_vigente === '' || Number.isNaN(Number(form.tarifa_vigente))) {
       return toast.error('Ingrese una tarifa válida');

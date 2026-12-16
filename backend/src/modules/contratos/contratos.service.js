@@ -70,9 +70,15 @@ function validarResponsables(responsables) {
   }
 }
 
-function validarFechas(fechaInicio, fechaFin) {
+function validarFechas(fechaInicio, fechaFin, fechaProximoAjuste) {
   if (fechaFin && fechaFin < fechaInicio) {
     throw errorHttp(422, 'La fecha de fin no puede ser anterior a la fecha de inicio');
+  }
+  if (fechaFin && fechaProximoAjuste && fechaProximoAjuste > fechaFin) {
+    throw errorHttp(
+      422,
+      'La fecha del próximo ajuste no puede ser posterior a la fecha de fin del contrato'
+    );
   }
 }
 
@@ -166,7 +172,7 @@ export class ContratosService {
 
   async crear(datosEntrada, req) {
     const datos = validar(crearContratoSchema, datosEntrada);
-    validarFechas(datos.fecha_inicio, datos.fecha_fin);
+    validarFechas(datos.fecha_inicio, datos.fecha_fin, datos.fecha_proximo_ajuste);
 
     const id = await withTransaction(async (client) => {
       const empresa = await contratosRepository.empresaPorId(datos.empresa_id, client);
@@ -257,7 +263,17 @@ export class ContratosService {
           client
         );
       }
-      validarFechas(completo.fecha_inicio, completo.fecha_fin);
+      // El ciclo solo se revalida cuando la edición toca fechas o periodicidad:
+      // así un contrato histórico con ciclo fuera de vigencia (p. ej. EJE-001)
+      // se puede corregir sin quedar bloqueado para cualquier otro cambio.
+      const tocaCiclo = ['fecha_inicio', 'fecha_fin', 'fecha_proximo_ajuste', 'periodicidad_ajuste_meses'].some(
+        (campo) => Object.prototype.hasOwnProperty.call(cambios, campo)
+      );
+      validarFechas(
+        completo.fecha_inicio,
+        completo.fecha_fin,
+        tocaCiclo ? completo.fecha_proximo_ajuste : null
+      );
 
       if (cambios.empresa_id || cambios.codigo) {
         if (completo.empresa_id !== actual.empresa_id) {
@@ -362,6 +378,12 @@ export class ContratosService {
       }
       if (actual.fecha_fin && actual.fecha_fin < hoyBogota()) {
         throw errorHttp(409, 'El contrato está terminado; no se puede aplicar ajuste');
+      }
+      if (actual.fecha_fin && datos.fecha_efectiva > actual.fecha_fin) {
+        throw errorHttp(
+          422,
+          'La fecha efectiva del ajuste no puede ser posterior al fin del contrato'
+        );
       }
 
       const tarifaAnterior = Number(actual.tarifa_vigente);
